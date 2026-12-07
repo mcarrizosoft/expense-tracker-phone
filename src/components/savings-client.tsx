@@ -307,6 +307,7 @@ export function SavingsHistory({
     amount: string
     usd: string | null
     note: string
+    source: string
     goalName: string
     goalEmoji: string
   }[]
@@ -336,21 +337,24 @@ export function SavingsHistory({
               {amount >= 0 ? "+" : "−"}
               {formatARS(Math.abs(amount))}
             </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              disabled={pending}
-              aria-label="Deshacer"
-              onClick={() => {
-                if (!confirm("¿Deshacer este movimiento de ahorro?")) return
-                startTransition(async () => {
-                  await deleteSavingsMovement(m.id)
-                  toast.success("Movimiento deshecho")
-                })
-              }}
-            >
-              <XIcon />
-            </Button>
+            {m.source !== "month_close" && (
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={pending}
+                aria-label="Deshacer"
+                onClick={() => {
+                  if (!confirm("¿Deshacer este movimiento de ahorro?")) return
+                  startTransition(async () => {
+                    const res = await deleteSavingsMovement(m.id)
+                    if (!res.ok) return void toast.error(res.error)
+                    toast.success("Movimiento deshecho")
+                  })
+                }}
+              >
+                <XIcon />
+              </Button>
+            )}
           </li>
         )
       })}

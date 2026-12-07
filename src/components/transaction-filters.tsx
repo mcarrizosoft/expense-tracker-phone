@@ -20,6 +20,7 @@ export function TransactionFilters({ categories }: { categories: Category[] }) {
     const next = new URLSearchParams(params)
     if (value === "all") next.delete(key)
     else next.set(key, value)
+    next.delete("page")
     router.replace(`${pathname}?${next}`)
   }
 

@@ -1,6 +1,6 @@
 import "server-only"
 import { asc, eq, sql } from "drizzle-orm"
-import { db } from "@/db"
+import { db, type DbTransaction } from "@/db"
 import { monthBalances, savingsGoals, savingsMovements, transactions } from "@/db/schema"
 import { shiftMonth } from "@/lib/dates"
 
@@ -24,9 +24,12 @@ export type MonthBalance = {
  * Calcula el saldo de cada mes, arrastrando el cierre del mes anterior.
  * Arranca en el primer mes con datos (o con saldo cargado) y llega hasta \`upTo\`.
  */
-export async function getBalances(upTo: string): Promise<Map<string, MonthBalance>> {
+export async function getBalances(
+  upTo: string,
+  database: typeof db | DbTransaction = db
+): Promise<Map<string, MonthBalance>> {
   const [flows, saved, manual] = await Promise.all([
-    db
+    database
       .select({
         month: arMonth,
         income: sql<string>`coalesce(sum(${transactions.amount}) filter (where ${transactions.type} in ('income', 'transfer_in')), 0)`,
@@ -34,11 +37,11 @@ export async function getBalances(upTo: string): Promise<Map<string, MonthBalanc
       })
       .from(transactions)
       .groupBy(arMonth),
-    db
+    database
       .select({ month: savingsMovements.month, saved: sql<string>`sum(${savingsMovements.amount})` })
       .from(savingsMovements)
       .groupBy(savingsMovements.month),
-    db.select().from(monthBalances).orderBy(asc(monthBalances.month)),
+    database.select().from(monthBalances).orderBy(asc(monthBalances.month)),
   ])
 
   const flowBy = new Map(flows.map((f) => [f.month, f]))
@@ -73,8 +76,11 @@ export async function getBalances(upTo: string): Promise<Map<string, MonthBalanc
   return result
 }
 
-export async function getMonthBalance(month: string): Promise<MonthBalance> {
-  const all = await getBalances(month)
+export async function getMonthBalance(
+  month: string,
+  database: typeof db | DbTransaction = db
+): Promise<MonthBalance> {
+  const all = await getBalances(month, database)
   return (
     all.get(month) ?? {
       month,
@@ -120,6 +126,7 @@ export async function getSavingsMovements(goalId?: number, limit = 30) {
       amount: savingsMovements.amount,
       usd: savingsMovements.usd,
       note: savingsMovements.note,
+      source: savingsMovements.source,
       createdAt: savingsMovements.createdAt,
       goalName: savingsGoals.name,
       goalEmoji: savingsGoals.emoji,

@@ -94,7 +94,9 @@ export function ShortcutsGuide({ endpoint }: { endpoint: string }) {
               </li>
               <li>
                 Cuerpo <b>JSON</b>: <Code>amount</Code>→monto, <Code>type</Code>→Resultado del menú,{" "}
-                <Code>source</Code>→medio, <Code>merchant</Code>→detalle
+                <Code>source</Code>→medio, <Code>merchant</Code>→detalle, <Code>eventId</Code>→evento.
+                Al comienzo del atajo, agregá <b>Generar UUID</b> → <b>Establecer variable</b>{" "}
+                <Code>evento</Code> y reutilizá ese mismo valor si reintentás el envío.
               </li>
             </ul>
           </Step>
@@ -147,7 +149,8 @@ export function ShortcutsGuide({ endpoint }: { endpoint: string }) {
             <b>Obtener contenido de URL</b> igual que en el paso 1.7, con cuerpo JSON:{" "}
             <Code>amount</Code>→Entrada del atajo › <b>Importe</b>, <Code>merchant</Code>→Entrada del
             atajo › <b>Comercio</b>, <Code>source</Code>=<Code>apple_pay</Code>,{" "}
-            <Code>type</Code>=<Code>expense</Code>.
+            <Code>type</Code>=<Code>expense</Code>, <Code>eventId</Code>→el mismo UUID generado una
+            vez al inicio del atajo.
           </Step>
         </ol>
       </Section>

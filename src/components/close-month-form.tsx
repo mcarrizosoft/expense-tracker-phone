@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { MonthBalance, SavingsGoalWithBalance } from "@/lib/balance"
+import { closeMonthMath } from "@/lib/close-month"
 import { formatARS, parseAmount } from "@/lib/money"
 import { cn } from "@/lib/utils"
 
@@ -79,14 +80,22 @@ export function CloseMonthForm({
 
   const parsed = useMemo(
     () =>
-      goals.map((g) => ({ goal: g, amount: amounts[g.id] ? (parseAmount(amounts[g.id]) ?? 0) : 0 })),
+      goals.map((goal) => {
+        const raw = amounts[goal.id]?.trim()
+        const amount = raw ? parseAmount(raw) : 0
+        return { goal, amount: amount ?? 0, invalid: Boolean(raw && amount === null) }
+      }),
     [goals, amounts]
   )
-  const allocated = parsed.reduce((acc, p) => acc + p.amount, 0)
-  const remaining = balance.closing - allocated
+  const hasInvalidAmount = parsed.some((p) => p.invalid)
+  const remaining = closeMonthMath(
+    balance.closing,
+    parsed.map((p) => ({ goalId: p.goal.id, amount: p.amount }))
+  ).remaining
   const usdRate = rate ? parseAmount(rate) : null
 
   function submit() {
+    if (hasInvalidAmount) return void toast.error("Revisá los montos ingresados")
     const allocations = parsed
       .filter((p) => p.amount > 0)
       .map((p) => ({
@@ -107,7 +116,8 @@ export function CloseMonthForm({
 
   function reopen() {
     startTransition(async () => {
-      await reopenMonth(balance.month)
+      const res = await reopenMonth(balance.month)
+      if (!res.ok) return void toast.error(res.error)
       toast.success("Mes reabierto")
     })
   }
@@ -166,6 +176,7 @@ export function CloseMonthForm({
                     value={amounts[g.id] ?? ""}
                     onChange={(e) => setAmounts((a) => ({ ...a, [g.id]: e.target.value }))}
                     className="pl-7 tabular-nums"
+                    aria-invalid={parsed.find((p) => p.goal.id === g.id)?.invalid}
                   />
                 </div>
                 {g.isUsd && (
@@ -197,8 +208,11 @@ export function CloseMonthForm({
         {remaining < 0 && (
           <p className="text-sm text-destructive">Estás apartando más de lo que te sobró.</p>
         )}
+        {hasInvalidAmount && (
+          <p className="text-sm text-destructive" role="alert">Hay uno o más importes inválidos.</p>
+        )}
 
-        <Button size="lg" onClick={submit} disabled={pending || remaining < 0}>
+        <Button size="lg" onClick={submit} disabled={pending || remaining < 0 || hasInvalidAmount}>
           Cerrar {monthLabel}
         </Button>
       </CardContent>

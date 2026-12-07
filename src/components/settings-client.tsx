@@ -69,7 +69,8 @@ export function CategoryManager({ categories }: { categories: Category[] }) {
   function remove(c: Category) {
     if (!confirm(`¿Borrar "${c.name}"? Los movimientos quedan sin categoría.`)) return
     startTransition(async () => {
-      await deleteCategory(c.id)
+      const res = await deleteCategory(c.id)
+      if (!res.ok) return void toast.error(res.error)
       toast.success("Categoría borrada")
     })
   }

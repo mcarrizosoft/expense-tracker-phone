@@ -55,12 +55,17 @@ export const transactions = pgTable(
       .notNull()
       .defaultNow(),
     needsReview: boolean("needs_review").notNull().default(false),
+    /** ID generado por la automatización para que los reintentos no dupliquen el alta. */
+    externalId: text("external_id").unique(),
     /** Si este movimiento es el pago de una cuenta fija. */
     fixedBillId: integer("fixed_bill_id").references((): AnyPgColumn => fixedBills.id, {
       onDelete: "set null",
     }),
   },
-  (t) => [index("transactions_occurred_at_idx").on(t.occurredAt)]
+  (t) => [
+    index("transactions_occurred_at_idx").on(t.occurredAt),
+    index("transactions_fixed_bill_id_idx").on(t.fixedBillId),
+  ]
 )
 
 export const merchantRules = pgTable("merchant_rules", {
@@ -68,7 +73,7 @@ export const merchantRules = pgTable("merchant_rules", {
   pattern: text("pattern").notNull().unique(),
   categoryId: integer("category_id")
     .notNull()
-    .references(() => categories.id, { onDelete: "cascade" }),
+    .references(() => categories.id, { onDelete: "restrict" }),
 })
 
 /**
@@ -82,7 +87,7 @@ export const fixedBills = pgTable("fixed_bills", {
   name: text("name").notNull(),
   categoryId: integer("category_id")
     .notNull()
-    .references(() => categories.id, { onDelete: "cascade" }),
+    .references(() => categories.id, { onDelete: "restrict" }),
   pattern: text("pattern"),
   expectedAmount: numeric("expected_amount", { precision: 14, scale: 2 }),
   dueDay: integer("due_day"),
@@ -120,6 +125,8 @@ export const savingsMovements = pgTable("savings_movements", {
   amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
   usd: numeric("usd", { precision: 14, scale: 2 }),
   note: text("note").notNull().default(""),
+  /** Distingue movimientos manuales, históricos (legacy) y asignaciones del cierre. */
+  source: text("source").notNull().default("manual"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 })
 

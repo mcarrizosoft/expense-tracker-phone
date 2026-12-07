@@ -3,9 +3,9 @@
 import { cookies } from "next/headers"
 import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
-import { eq } from "drizzle-orm"
+import { and, asc, count, eq, inArray, sql } from "drizzle-orm"
 import { z } from "zod"
-import { db } from "@/db"
+import { db, withTransaction, type DbTransaction } from "@/db"
 import {
   appSettings,
   categories,
@@ -25,8 +25,10 @@ import {
   safeEqual,
   verifySessionToken,
 } from "@/lib/auth"
+import { getMonthBalance } from "@/lib/balance"
+import { canSubtractAmount, closeMonthMath, type CloseAllocation } from "@/lib/close-month"
 import { currentMonth, fromLocalInputValue, isValidMonth } from "@/lib/dates"
-import { isUsdKind } from "@/lib/labels"
+import { isOutgoing, isUsdKind } from "@/lib/labels"
 import { parseAmount } from "@/lib/money"
 
 export type ActionResult = { ok: true } | { ok: false; error: string }
@@ -95,6 +97,9 @@ function parseTxForm(formData: FormData) {
   const fixedBillId = d.fixedBillId && d.fixedBillId !== "none" ? Number(d.fixedBillId) : null
   const occurredAt = d.occurredAt ? fromLocalInputValue(d.occurredAt) : new Date()
   if (Number.isNaN(occurredAt.getTime())) return { error: "Fecha inválida" } as const
+  if (fixedBillId !== null && d.type !== "expense") {
+    return { error: "Solo un gasto puede pagar una cuenta fija" } as const
+  }
 
   return {
     values: {
@@ -106,15 +111,15 @@ function parseTxForm(formData: FormData) {
       categoryId,
       fixedBillId,
       occurredAt,
-      needsReview: false,
+      needsReview: isOutgoing(d.type) && categoryId === null,
     },
     rememberMerchant: d.rememberMerchant === "on",
   } as const
 }
 
-async function saveMerchantRule(merchant: string | null, categoryId: number | null) {
+async function saveMerchantRule(tx: DbTransaction, merchant: string | null, categoryId: number | null) {
   if (!merchant || !categoryId) return
-  await db
+  await tx
     .insert(merchantRules)
     .values({ pattern: merchant.trim(), categoryId })
     .onConflictDoUpdate({ target: merchantRules.pattern, set: { categoryId } })
@@ -125,10 +130,12 @@ export async function createTransaction(formData: FormData): Promise<ActionResul
   const result = parseTxForm(formData)
   if ("error" in result) return { ok: false, error: result.error! }
 
-  await db.insert(transactions).values(result.values)
-  if (result.rememberMerchant) {
-    await saveMerchantRule(result.values.merchant, result.values.categoryId)
-  }
+  await withTransaction(async (tx) => {
+    await tx.insert(transactions).values(result.values)
+    if (result.rememberMerchant) {
+      await saveMerchantRule(tx, result.values.merchant, result.values.categoryId)
+    }
+  })
   refresh()
   return { ok: true }
 }
@@ -138,10 +145,12 @@ export async function updateTransaction(id: number, formData: FormData): Promise
   const result = parseTxForm(formData)
   if ("error" in result) return { ok: false, error: result.error! }
 
-  await db.update(transactions).set(result.values).where(eq(transactions.id, id))
-  if (result.rememberMerchant) {
-    await saveMerchantRule(result.values.merchant, result.values.categoryId)
-  }
+  await withTransaction(async (tx) => {
+    await tx.update(transactions).set(result.values).where(eq(transactions.id, id))
+    if (result.rememberMerchant) {
+      await saveMerchantRule(tx, result.values.merchant, result.values.categoryId)
+    }
+  })
   refresh()
   return { ok: true }
 }
@@ -183,6 +192,22 @@ export async function createCategory(formData: FormData): Promise<ActionResult> 
 
 export async function deleteCategory(id: number): Promise<ActionResult> {
   await requireSession()
+  const [[rules], [bills]] = await Promise.all([
+    db.select({ total: count() }).from(merchantRules).where(eq(merchantRules.categoryId, id)),
+    db.select({ total: count() }).from(fixedBills).where(eq(fixedBills.categoryId, id)),
+  ])
+  if (rules.total > 0 || bills.total > 0) {
+    const dependencies = [
+      rules.total > 0 ? `${rules.total} ${rules.total === 1 ? "regla" : "reglas"}` : null,
+      bills.total > 0 ? `${bills.total} ${bills.total === 1 ? "cuenta fija" : "cuentas fijas"}` : null,
+    ]
+      .filter(Boolean)
+      .join(" y ")
+    return {
+      ok: false,
+      error: `Primero reasigná o eliminá ${dependencies} que usan esta categoría`,
+    }
+  }
   await db.delete(categories).where(eq(categories.id, id))
   refresh()
   return { ok: true }
@@ -300,43 +325,146 @@ export async function setOpeningBalance(month: string, raw: string): Promise<Act
 }
 
 const allocationSchema = z.array(
-  z.object({ goalId: z.number().int().positive(), amount: z.number().positive(), usd: z.number().positive().optional() })
+  z.object({
+    goalId: z.number().int().positive(),
+    amount: z.number().finite().positive(),
+    usd: z.number().finite().positive().optional(),
+  })
 )
+
+async function lockMonth(tx: DbTransaction, month: string) {
+  await tx.insert(monthBalances).values({ month }).onConflictDoNothing()
+  const [row] = await tx.select().from(monthBalances).where(eq(monthBalances.month, month)).for("update")
+  return row
+}
 
 /** Reparte lo que sobró del mes en sobres y marca el mes como cerrado. */
 export async function closeMonth(
   month: string,
-  allocations: { goalId: number; amount: number; usd?: number }[]
+  allocations: CloseAllocation[]
 ): Promise<ActionResult> {
   await requireSession()
   if (!isValidMonth(month)) return { ok: false, error: "Mes inválido" }
   const parsed = allocationSchema.safeParse(allocations)
   if (!parsed.success) return { ok: false, error: "Montos inválidos" }
-
-  if (parsed.data.length > 0) {
-    await db.insert(savingsMovements).values(
-      parsed.data.map((a) => ({
-        goalId: a.goalId,
-        month,
-        amount: a.amount.toFixed(2),
-        usd: a.usd ? a.usd.toFixed(2) : null,
-        note: "Cierre de mes",
-      }))
-    )
+  if (new Set(parsed.data.map((a) => a.goalId)).size !== parsed.data.length) {
+    return { ok: false, error: "Hay sobres repetidos en el reparto" }
   }
-  await db
-    .insert(monthBalances)
-    .values({ month, closedAt: new Date() })
-    .onConflictDoUpdate({ target: monthBalances.month, set: { closedAt: new Date() } })
-  refresh()
-  return { ok: true }
+
+  const result = await withTransaction(async (tx): Promise<ActionResult> => {
+    const locked = await lockMonth(tx, month)
+    if (locked.closedAt) return { ok: false, error: "El mes ya está cerrado. Reabrilo antes de repartir de nuevo." }
+
+    const goalIds = parsed.data.map((a) => a.goalId)
+    const goalRows = goalIds.length
+      ? await tx.select().from(savingsGoals).where(inArray(savingsGoals.id, goalIds))
+      : []
+    const goalsById = new Map(goalRows.map((goal) => [goal.id, goal]))
+    for (const allocation of parsed.data) {
+      const goal = goalsById.get(allocation.goalId)
+      if (!goal) return { ok: false, error: "Uno de los sobres ya no existe" }
+      if (goal.isUsd && !allocation.usd) {
+        return { ok: false, error: `Falta la cotización para ${goal.name}` }
+      }
+      if (!goal.isUsd && allocation.usd) {
+        return { ok: false, error: `${goal.name} no es un sobre en dólares` }
+      }
+    }
+
+    const [previous] = await tx
+      .select({ total: sql<string>`coalesce(sum(${savingsMovements.amount}), 0)` })
+      .from(savingsMovements)
+      .where(and(eq(savingsMovements.month, month), eq(savingsMovements.source, "month_close")))
+    const balance = await getMonthBalance(month, tx)
+    const available = balance.closing + Number(previous.total)
+    const math = closeMonthMath(available, parsed.data)
+    if (math.exceedsClosing) return { ok: false, error: "El reparto supera lo que sobró del mes" }
+
+    await tx
+      .delete(savingsMovements)
+      .where(and(eq(savingsMovements.month, month), eq(savingsMovements.source, "month_close")))
+    if (parsed.data.length > 0) {
+      await tx.insert(savingsMovements).values(
+        parsed.data.map((allocation) => ({
+          goalId: allocation.goalId,
+          month,
+          amount: allocation.amount.toFixed(2),
+          usd: allocation.usd?.toFixed(2) ?? null,
+          note: "Cierre de mes",
+          source: "month_close",
+        }))
+      )
+    }
+    await tx.update(monthBalances).set({ closedAt: new Date() }).where(eq(monthBalances.month, month))
+    return { ok: true }
+  })
+
+  if (result.ok) refresh()
+  return result
 }
 
 export async function reopenMonth(month: string): Promise<ActionResult> {
   await requireSession()
-  await db.update(monthBalances).set({ closedAt: null }).where(eq(monthBalances.month, month))
-  refresh()
-  return { ok: true }
+  if (!isValidMonth(month)) return { ok: false, error: "Mes inválido" }
+  const result = await withTransaction(async (tx): Promise<ActionResult> => {
+    await lockMonth(tx, month)
+    const closingAllocations = await tx
+      .select({
+        goalId: savingsMovements.goalId,
+        amount: sql<string>`sum(${savingsMovements.amount})`,
+        usd: sql<string>`coalesce(sum(${savingsMovements.usd}), 0)`,
+      })
+      .from(savingsMovements)
+      .where(and(eq(savingsMovements.month, month), eq(savingsMovements.source, "month_close")))
+      .groupBy(savingsMovements.goalId)
+
+    const goalIds = closingAllocations.map((allocation) => allocation.goalId)
+    if (goalIds.length > 0) {
+      const [goals, balances] = await Promise.all([
+        tx
+          .select({ id: savingsGoals.id, name: savingsGoals.name })
+          .from(savingsGoals)
+          .where(inArray(savingsGoals.id, goalIds))
+          .orderBy(asc(savingsGoals.id))
+          .for("update"),
+        tx
+          .select({
+            goalId: savingsMovements.goalId,
+            balance: sql<string>`sum(${savingsMovements.amount})`,
+            usd: sql<string>`coalesce(sum(${savingsMovements.usd}), 0)`,
+          })
+          .from(savingsMovements)
+          .where(inArray(savingsMovements.goalId, goalIds))
+          .groupBy(savingsMovements.goalId),
+      ])
+      const goalNames = new Map(goals.map((goal) => [goal.id, goal.name]))
+      const balancesByGoal = new Map(balances.map((balance) => [balance.goalId, balance]))
+      for (const allocation of closingAllocations) {
+        const balance = balancesByGoal.get(allocation.goalId)
+        const name = goalNames.get(allocation.goalId) ?? "Un sobre"
+        if (!balance || !canSubtractAmount(Number(balance.balance), Number(allocation.amount))) {
+          return {
+            ok: false,
+            error: `No se puede reabrir: ${name} ya usó parte del aporte y quedaría en negativo`,
+          }
+        }
+        if (!canSubtractAmount(Number(balance.usd), Number(allocation.usd))) {
+          return {
+            ok: false,
+            error: `No se puede reabrir: ${name} ya usó parte de los dólares del aporte`,
+          }
+        }
+      }
+    }
+
+    await tx
+      .delete(savingsMovements)
+      .where(and(eq(savingsMovements.month, month), eq(savingsMovements.source, "month_close")))
+    await tx.update(monthBalances).set({ closedAt: null }).where(eq(monthBalances.month, month))
+    return { ok: true }
+  })
+  if (result.ok) refresh()
+  return result
 }
 
 // --- Sobres de ahorro -----------------------------------------------------
@@ -414,23 +542,70 @@ export async function moveSavings(formData: FormData): Promise<ActionResult> {
     if (usd === null) return { ok: false, error: "Monto en dólares inválido" }
   }
   const sign = d.kind === "deposit" ? 1 : -1
+  const result = await withTransaction(async (tx): Promise<ActionResult> => {
+    const [goal] = await tx.select().from(savingsGoals).where(eq(savingsGoals.id, d.goalId)).for("update")
+    if (!goal) return { ok: false, error: "El sobre ya no existe" }
+    if (goal.isUsd && usd === null) return { ok: false, error: "Ingresá el monto en dólares" }
+    if (!goal.isUsd && usd !== null) return { ok: false, error: "Este sobre no usa dólares" }
 
-  await db.insert(savingsMovements).values({
-    goalId: d.goalId,
-    month: currentMonth(),
-    amount: (sign * amount).toFixed(2),
-    usd: usd === null ? null : (sign * usd).toFixed(2),
-    note: d.note ?? "",
+    const [totals] = await tx
+      .select({
+        balance: sql<string>`coalesce(sum(${savingsMovements.amount}), 0)`,
+        usdBalance: sql<string>`coalesce(sum(${savingsMovements.usd}), 0)`,
+      })
+      .from(savingsMovements)
+      .where(eq(savingsMovements.goalId, goal.id))
+    if (d.kind === "withdraw" && !canSubtractAmount(Number(totals.balance), amount)) {
+      return { ok: false, error: "No podés retirar más de lo que tiene el sobre" }
+    }
+    if (d.kind === "withdraw" && usd !== null && !canSubtractAmount(Number(totals.usdBalance), usd)) {
+      return { ok: false, error: "No podés retirar más dólares de los que tiene el sobre" }
+    }
+
+    await tx.insert(savingsMovements).values({
+      goalId: goal.id,
+      month: currentMonth(),
+      amount: (sign * amount).toFixed(2),
+      usd: usd === null ? null : (sign * usd).toFixed(2),
+      note: d.note ?? "",
+      source: "manual",
+    })
+    return { ok: true }
   })
-  refresh()
-  return { ok: true }
+  if (result.ok) refresh()
+  return result
 }
 
 export async function deleteSavingsMovement(id: number): Promise<ActionResult> {
   await requireSession()
-  await db.delete(savingsMovements).where(eq(savingsMovements.id, id))
-  refresh()
-  return { ok: true }
+  const result = await withTransaction(async (tx): Promise<ActionResult> => {
+    const [movement] = await tx.select().from(savingsMovements).where(eq(savingsMovements.id, id))
+    if (!movement) return { ok: false, error: "El movimiento ya no existe" }
+    if (movement.source === "month_close") {
+      return { ok: false, error: "Los aportes del cierre se modifican al reabrir el mes" }
+    }
+
+    const [goal] = await tx.select().from(savingsGoals).where(eq(savingsGoals.id, movement.goalId)).for("update")
+    if (!goal) return { ok: false, error: "El sobre ya no existe" }
+    const [totals] = await tx
+      .select({
+        balance: sql<string>`coalesce(sum(${savingsMovements.amount}), 0)`,
+        usdBalance: sql<string>`coalesce(sum(${savingsMovements.usd}), 0)`,
+      })
+      .from(savingsMovements)
+      .where(eq(savingsMovements.goalId, goal.id))
+    if (!canSubtractAmount(Number(totals.balance), Number(movement.amount))) {
+      return { ok: false, error: "Deshacer este depósito dejaría el sobre en negativo" }
+    }
+    if (!canSubtractAmount(Number(totals.usdBalance), Number(movement.usd ?? 0))) {
+      return { ok: false, error: "Deshacer este depósito dejaría los dólares del sobre en negativo" }
+    }
+
+    await tx.delete(savingsMovements).where(eq(savingsMovements.id, id))
+    return { ok: true }
+  })
+  if (result.ok) refresh()
+  return result
 }
 
 // --- Dólar ----------------------------------------------------------------

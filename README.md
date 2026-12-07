@@ -56,11 +56,15 @@ Content-Type: application/json
 | `merchant`, `description` | texto libre | — |
 | `category` | nombre exacto de una categoría | regla por comercio |
 | `occurredAt` | fecha ISO 8601 | ahora |
+| `eventId` | UUID único y estable por evento, recomendado para reintentos seguros | sin deduplicación |
 
-Respuestas: `201` creado · `400` datos inválidos · `401` token incorrecto.
+Respuestas: `201` creado · `200` evento ya registrado (`duplicate: true`) · `400` datos inválidos · `401` token incorrecto.
+
+Para evitar duplicados, generá un `eventId` una sola vez al comenzar el evento y reutilizalo en todos los reintentos del mismo envío. Un evento nuevo debe usar un ID distinto.
 
 ## Scripts
 
+- `npm test` — pruebas unitarias de importes, fechas y reparto del cierre
 - `npm run db:generate` — generar migración tras cambiar `src/db/schema.ts`
 - `npm run db:migrate` — aplicar migraciones
 - `npm run db:seed` — cargar categorías por defecto

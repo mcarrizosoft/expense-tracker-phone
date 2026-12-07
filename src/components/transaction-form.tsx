@@ -51,6 +51,7 @@ export function TransactionForm({
   const initialCategory = initial?.categoryId ?? defaults?.categoryId
   const [categoryId, setCategoryId] = useState<string>(initialCategory ? String(initialCategory) : "none")
   const [merchant, setMerchant] = useState(initial?.merchant ?? defaults?.merchant ?? "")
+  const [type, setType] = useState<TxType>(initial?.type ?? defaults?.type ?? "expense")
   const initialAmount = initial ? Number(initial.amount) : defaults?.amount
   const [fixedBillId, setFixedBillId] = useState<string>(
     initial?.fixedBillId ? String(initial.fixedBillId) : "none"
@@ -87,6 +88,7 @@ export function TransactionForm({
       if (!initial) {
         setCategoryId("none")
         setFixedBillId("none")
+        setType("expense")
         setMerchant("")
         setFormKey((k) => k + 1)
       }
@@ -119,7 +121,14 @@ export function TransactionForm({
       <div className="grid grid-cols-2 gap-3">
         <div className="grid min-w-0 gap-2">
           <Label>Tipo</Label>
-          <Select name="type" defaultValue={initial?.type ?? defaults?.type ?? "expense"}>
+          <Select
+            name="type"
+            value={type}
+            onValueChange={(value) => {
+              setType(value as TxType)
+              if (value !== "expense") setFixedBillId("none")
+            }}
+          >
             <SelectTrigger className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
               <SelectValue />
             </SelectTrigger>
@@ -174,7 +183,7 @@ export function TransactionForm({
         </div>
       </div>
 
-      {fixedBills.length > 0 && (
+      {type === "expense" && fixedBills.length > 0 && (
         <div className="grid gap-2">
           <Label>Pago de cuenta fija</Label>
           <Select value={fixedBillId} onValueChange={chooseBill}>
