@@ -28,6 +28,7 @@ export default async function CloseMonthPage({
 
   return (
     <div className="grid gap-4">
+      <h1 className="sr-only">Cierre de {label}</h1>
       <MonthSwitcher month={month} basePath="/close" />
 
       <OpeningBalanceForm key={`opening-${balance.month}`} balance={balance} monthLabel={label} />

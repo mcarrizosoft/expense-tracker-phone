@@ -120,7 +120,7 @@ export function TransactionForm({
 
       <div className="grid grid-cols-2 gap-3">
         <div className="grid min-w-0 gap-2">
-          <Label>Tipo</Label>
+          <Label htmlFor="transaction-type">Tipo</Label>
           <Select
             name="type"
             value={type}
@@ -129,7 +129,7 @@ export function TransactionForm({
               if (value !== "expense") setFixedBillId("none")
             }}
           >
-            <SelectTrigger className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
+            <SelectTrigger id="transaction-type" className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -142,9 +142,9 @@ export function TransactionForm({
           </Select>
         </div>
         <div className="grid min-w-0 gap-2">
-          <Label>Medio</Label>
+          <Label htmlFor="transaction-source">Medio</Label>
           <Select name="source" defaultValue={initial?.source ?? defaults?.source ?? "manual"}>
-            <SelectTrigger className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
+            <SelectTrigger id="transaction-source" className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -159,14 +159,15 @@ export function TransactionForm({
       </div>
 
       <div className="grid gap-2">
-        <Label>Categoría</Label>
-        <div className="flex flex-wrap gap-2">
+        <Label id="transaction-category-label">Categoría</Label>
+        <div className="flex flex-wrap gap-2" role="group" aria-labelledby="transaction-category-label">
           {categories.map((c) => {
             const selected = categoryId === String(c.id)
             return (
               <button
                 key={c.id}
                 type="button"
+                aria-pressed={selected}
                 onClick={() => setCategoryId(selected ? "none" : String(c.id))}
                 className={cn(
                   "flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm transition-colors",
@@ -185,9 +186,9 @@ export function TransactionForm({
 
       {type === "expense" && fixedBills.length > 0 && (
         <div className="grid gap-2">
-          <Label>Pago de cuenta fija</Label>
+          <Label htmlFor="transaction-fixed-bill">Pago de cuenta fija</Label>
           <Select value={fixedBillId} onValueChange={chooseBill}>
-            <SelectTrigger className="w-full">
+            <SelectTrigger id="transaction-fixed-bill" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

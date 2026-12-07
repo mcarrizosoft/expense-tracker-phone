@@ -35,7 +35,7 @@ export default async function NewTransactionPage({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>{title}</CardTitle>
+        <CardTitle as="h1">{title}</CardTitle>
       </CardHeader>
       <CardContent>
         <TransactionForm categories={categories} defaults={defaults} fixedBills={fixedBills} />

@@ -52,7 +52,7 @@ export function SavingsGoals({ goals, usdRate }: { goals: SavingsGoalWithBalance
     <>
       <div className="grid gap-3">
         {goals.map((g) => {
-          const progress = g.target ? Math.min(100, Math.max(0, (g.balance / g.target) * 100)) : null
+          const progress = g.target ? Math.max(0, (g.balance / g.target) * 100) : null
           const avgRate = g.isUsd && g.usd > 0 ? g.balance / g.usd : null
           return (
             <Card key={g.id}>
@@ -88,10 +88,18 @@ export function SavingsGoals({ goals, usdRate }: { goals: SavingsGoalWithBalance
 
                 {progress !== null && (
                   <div className="grid gap-1.5">
-                    <div className="h-2 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-2 overflow-hidden rounded-full bg-muted"
+                      role="progressbar"
+                      aria-label={`Progreso de ${g.name}`}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={Math.min(100, Math.round(progress))}
+                      aria-valuetext={`${Math.round(progress)}% de la meta`}
+                    >
                       <div
                         className="h-full rounded-full transition-all"
-                        style={{ width: `${progress}%`, backgroundColor: g.color }}
+                        style={{ width: `${Math.min(100, progress)}%`, backgroundColor: g.color }}
                       />
                     </div>
                     <div className="flex justify-between text-xs text-muted-foreground tabular-nums">

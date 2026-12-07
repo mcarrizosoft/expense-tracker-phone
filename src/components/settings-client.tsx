@@ -31,9 +31,13 @@ export function CopyField({ value, secret = false }: { value: string; secret?: b
   const [copied, setCopied] = useState(false)
 
   async function copy() {
-    await navigator.clipboard.writeText(value)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      toast.error("No se pudo copiar. Seleccionalo y copialo manualmente.")
+    }
   }
 
   return (
@@ -42,13 +46,14 @@ export function CopyField({ value, secret = false }: { value: string; secret?: b
         {visible ? value : "•".repeat(24)}
       </code>
       {secret && (
-        <Button variant="ghost" size="icon" onClick={() => setVisible((v) => !v)} aria-label="Mostrar">
+        <Button variant="ghost" size="icon" onClick={() => setVisible((v) => !v)} aria-label={visible ? "Ocultar" : "Mostrar"} aria-pressed={visible}>
           {visible ? <EyeOffIcon /> : <EyeIcon />}
         </Button>
       )}
-      <Button variant="ghost" size="icon" onClick={copy} aria-label="Copiar">
+      <Button variant="ghost" size="icon" onClick={copy} aria-label={copied ? "Copiado" : "Copiar"}>
         {copied ? <CheckIcon /> : <CopyIcon />}
       </Button>
+      <span className="sr-only" aria-live="polite">{copied ? "Copiado al portapapeles" : ""}</span>
     </div>
   )
 }
@@ -89,7 +94,7 @@ export function CategoryManager({ categories }: { categories: Category[] }) {
               type="button"
               disabled={pending}
               onClick={() => remove(c)}
-              className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="-my-3 -mr-2 flex size-11 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground md:-my-1 md:size-7"
               aria-label={`Borrar ${c.name}`}
             >
               <XIcon className="size-3.5" />
@@ -233,7 +238,7 @@ export function FixedBillManager({
         <div className="text-xs font-medium text-muted-foreground">Nueva cuenta fija</div>
         <Input name="name" placeholder="Nombre, ej: Internet" required />
         <Select value={categoryId} onValueChange={setCategoryId}>
-          <SelectTrigger className="w-full">
+          <SelectTrigger className="w-full" aria-label="Categoría de la cuenta fija">
             <SelectValue placeholder="Categoría" />
           </SelectTrigger>
           <SelectContent>
@@ -287,22 +292,22 @@ export function UsdKindPicker({ value, quotes }: { value: UsdKind; quotes: UsdQu
         const quote = quotes.find((q) => q.kind === kind)
         const selected = kind === value
         return (
-          <button
+          <label
             key={kind}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            disabled={pending}
-            onClick={() => choose(kind)}
-            className={`flex items-center gap-3 rounded-xl border p-3 text-left transition-colors ${
+            className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-colors has-focus-visible:ring-3 has-focus-visible:ring-ring/50 has-disabled:cursor-not-allowed has-disabled:opacity-50 ${
               selected ? "border-primary bg-primary/5" : "hover:bg-muted/50"
             }`}
           >
-            <span
-              className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${
-                selected ? "border-primary" : ""
-              }`}
-            >
+            <input
+              type="radio"
+              name="usd-kind"
+              value={kind}
+              checked={selected}
+              disabled={pending}
+              onChange={() => choose(kind)}
+              className="peer sr-only"
+            />
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-full border peer-checked:border-primary">
               {selected && <span className="size-2.5 rounded-full bg-primary" />}
             </span>
             <span className="min-w-0 flex-1">
@@ -310,7 +315,7 @@ export function UsdKindPicker({ value, quotes }: { value: UsdKind; quotes: UsdQu
               <span className="block text-xs text-muted-foreground">{USD_KIND_HINTS[kind]}</span>
             </span>
             {quote && <span className="shrink-0 text-sm font-medium tabular-nums">{formatARS(quote.sell)}</span>}
-          </button>
+          </label>
         )
       })}
     </div>

@@ -16,7 +16,7 @@ export default async function LoginPage({
           <div className="mb-2 flex size-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
             <WalletIcon className="size-5" />
           </div>
-          <CardTitle className="text-xl">Mis Gastos</CardTitle>
+          <CardTitle as="h1" className="text-xl">Mis Gastos</CardTitle>
           <CardDescription>Ingresá tu contraseña para continuar.</CardDescription>
         </CardHeader>
         <CardContent>

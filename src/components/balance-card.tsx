@@ -56,7 +56,7 @@ export function BalanceCard({
           <div className="text-sm text-muted-foreground">Disponible</div>
           <div
             className={cn(
-              "text-4xl font-semibold tracking-tight tabular-nums",
+              "text-[clamp(1.75rem,8vw,2.25rem)] leading-tight font-semibold tracking-tight tabular-nums",
               balance.closing < 0 && "text-destructive"
             )}
           >

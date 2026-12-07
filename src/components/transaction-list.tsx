@@ -117,7 +117,7 @@ export function TransactionList({
               {tx.needsReview && (
                 <div className="pl-13">
                   <Select disabled={pending} onValueChange={(v) => categorize(tx.id, v)}>
-                    <SelectTrigger className="w-full">
+                    <SelectTrigger className="w-full" aria-label={`Asignar categoría a ${tx.merchant || tx.description || TYPE_LABELS[tx.type]}`}>
                       <SelectValue placeholder="Asignar categoría…" />
                     </SelectTrigger>
                     <SelectContent>

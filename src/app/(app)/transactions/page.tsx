@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { after } from "next/server"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -29,7 +30,7 @@ export default async function TransactionsPage({
   const categoryId =
     sp.category === "none" ? ("none" as const) : sp.category ? Number(sp.category) || undefined : undefined
 
-  await ensureRates()
+  after(ensureRates)
   const usdKind = await getUsdKind()
   const filters = { month, source, categoryId, pendingOnly }
   const stats = await getTransactionStats(filters, usdKind)
@@ -59,6 +60,7 @@ export default async function TransactionsPage({
 
   return (
     <div className="grid gap-4">
+      <h1 className="sr-only">Movimientos</h1>
       <Tabs value={pendingOnly ? "pending" : "month"}>
         <TabsList className="h-10 w-full">
           <TabsTrigger value="month" asChild>

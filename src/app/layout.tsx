@@ -29,7 +29,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className="antialiased">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           {children}
-          <Toaster position="top-center" richColors />
+          <Toaster
+            position="top-center"
+            mobileOffset={{ top: "calc(env(safe-area-inset-top) + 1rem)" }}
+            richColors
+          />
         </ThemeProvider>
       </body>
     </html>

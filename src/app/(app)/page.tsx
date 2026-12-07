@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { after } from "next/server"
 import { BellIcon, SparklesIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -10,7 +11,7 @@ import { MonthSwitcher } from "@/components/month-switcher"
 import { TransactionList } from "@/components/transaction-list"
 import { getCategories, getFixedBillsStatus, getMonthSummary, getTransactions } from "@/lib/data"
 import { getBalances, getSavingsGoals } from "@/lib/balance"
-import { arDate, currentMonth, isValidMonth, monthLastDate, monthName, monthRange, shiftMonth } from "@/lib/dates"
+import { arDate, currentMonth, isValidMonth, monthLabel, monthLastDate, monthName, monthRange, shiftMonth } from "@/lib/dates"
 import { ensureRates, getQuotes, getRateLookup, getUsdFlows, getUsdKind, withUsd } from "@/lib/fx"
 import { USD_KIND_LABELS } from "@/lib/labels"
 import { SOURCE_LABELS } from "@/lib/labels"
@@ -25,7 +26,7 @@ export default async function DashboardPage({
   const month = isValidMonth(monthParam) ? monthParam : currentMonth()
   const prevMonth = shiftMonth(month, -1)
 
-  await ensureRates()
+  after(ensureRates)
   const usdKind = await getUsdKind()
 
   const [summary, recent, categories, bills, balances, goals, quotes, rateOn, usdFlows] = await Promise.all([
@@ -64,6 +65,7 @@ export default async function DashboardPage({
 
   return (
     <div className="grid gap-4">
+      <h1 className="sr-only">Resumen de {monthLabel(month)}</h1>
       <MonthSwitcher month={month} basePath="/" />
 
       {showCloseBanner && (
@@ -125,7 +127,14 @@ export default async function DashboardPage({
                   <span>{SOURCE_LABELS[s.source]}</span>
                   <span className="font-medium tabular-nums">{formatARS(s.total)}</span>
                 </div>
-                <div className="h-2 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-2 overflow-hidden rounded-full bg-muted"
+                  role="progressbar"
+                  aria-label={`Gastos con ${SOURCE_LABELS[s.source]}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round((s.total / maxSource) * 100)}
+                >
                   <div
                     className="h-full rounded-full bg-primary"
                     style={{ width: `${(s.total / maxSource) * 100}%` }}
