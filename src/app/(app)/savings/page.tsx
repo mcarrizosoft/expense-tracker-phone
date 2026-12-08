@@ -39,6 +39,8 @@ export default async function SavingsPage() {
         </CardContent>
       </Card>
 
+      <NewGoalForm />
+
       <SavingsGoals goals={goals} usdRate={usdRate} />
 
       <Card>
@@ -50,8 +52,6 @@ export default async function SavingsPage() {
           <SavingsHistory items={history} />
         </CardContent>
       </Card>
-
-      <NewGoalForm />
     </div>
   )
 }

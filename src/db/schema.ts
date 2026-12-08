@@ -147,6 +147,25 @@ export const fxRates = pgTable(
   (t) => [primaryKey({ columns: [t.kind, t.date] })]
 )
 
+/** Presupuesto total para un mes ("YYYY-MM"). */
+export const budgets = pgTable("budgets", {
+  month: text("month").primaryKey(),
+  amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+})
+
+/** Presupuesto por categoría y mes. */
+export const categoryBudgets = pgTable(
+  "category_budgets",
+  {
+    month: text("month").notNull(),
+    categoryId: integer("category_id")
+      .notNull()
+      .references(() => categories.id, { onDelete: "restrict" }),
+    amount: numeric("amount", { precision: 14, scale: 2 }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.month, t.categoryId] })]
+)
+
 /** Preferencias sueltas de la app (ej: `usd_kind`). */
 export const appSettings = pgTable("app_settings", {
   key: text("key").primaryKey(),

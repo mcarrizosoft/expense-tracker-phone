@@ -42,7 +42,8 @@ export function SavingsGoals({ goals, usdRate }: { goals: SavingsGoalWithBalance
         : ""
     if (!confirm(`¿Borrar el sobre "${g.name}"?${warning}`)) return
     startTransition(async () => {
-      await deleteSavingsGoal(g.id)
+      const res = await deleteSavingsGoal(g.id)
+      if (!res.ok) return void toast.error(res.error)
       toast.success("Sobre borrado")
       setEditing(null)
     })
@@ -192,8 +193,14 @@ function MoveDialog({
 
   const isUsd = move?.goal.isUsd ?? false
   const ars = amount ? parseAmount(amount) : null
+  const amountInvalid = Boolean(amount.trim() && ars === null)
   const r = rate ? parseAmount(rate) : null
+  const rateInvalid = isUsd && Boolean(rate.trim() && r === null)
   const usd = isUsd && ars && r ? Math.round((ars / r) * 100) / 100 : null
+  const exceedsBalance =
+    move?.kind === "withdraw" && ars !== null && move.goal.balance > 0 && ars > move.goal.balance
+  const exceedsUsd =
+    move?.kind === "withdraw" && usd !== null && move.goal.usd > 0 && usd > move.goal.usd
 
   function close() {
     setAmount("")
@@ -203,6 +210,9 @@ function MoveDialog({
 
   function submit(formData: FormData) {
     if (!move) return
+    if (amountInvalid || rateInvalid) return void toast.error("Revisá los montos ingresados")
+    if (exceedsBalance) return void toast.error("No podés retirar más de lo que tiene el sobre")
+    if (exceedsUsd) return void toast.error("No podés retirar más dólares de los que tiene el sobre")
     if (isUsd && !usd) return void toast.error("Poné la cotización del dólar")
     formData.set("goalId", String(move.goal.id))
     formData.set("kind", move.kind)
@@ -226,6 +236,8 @@ function MoveDialog({
             {move?.kind === "deposit"
               ? "Sale de tu disponible de este mes."
               : "Vuelve a tu disponible de este mes."}
+            {move?.kind === "withdraw" &&
+              ` Disponible en el sobre: ${formatARS(move.goal.balance)}${isUsd ? ` · US$ ${fmt.format(move.goal.usd)}` : ""}.`}
           </DialogDescription>
         </DialogHeader>
         <form action={submit} className="grid gap-4">
@@ -240,9 +252,18 @@ function MoveDialog({
               autoFocus
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
+              aria-invalid={amountInvalid || exceedsBalance}
+              aria-describedby={amountInvalid || exceedsBalance ? "move-amount-error" : undefined}
               className="h-12 text-lg tabular-nums"
             />
           </div>
+          {(amountInvalid || exceedsBalance) && (
+            <p id="move-amount-error" role="alert" className="text-sm text-destructive">
+              {amountInvalid
+                ? "Ingresá un monto válido."
+                : `El sobre tiene ${formatARS(move?.goal.balance ?? 0)}.`}
+            </p>
+          )}
           {isUsd && (
             <div className="grid gap-2">
               <Label htmlFor="move-rate">Cotización del dólar</Label>
@@ -252,8 +273,16 @@ function MoveDialog({
                 placeholder="Ej: 1.420"
                 value={rate}
                 onChange={(e) => setRate(e.target.value)}
+                aria-invalid={rateInvalid || exceedsUsd}
                 className="tabular-nums"
               />
+              {(rateInvalid || exceedsUsd) && (
+                <p className="text-sm text-destructive" role="alert">
+                  {rateInvalid
+                    ? "Ingresá una cotización válida."
+                    : `El sobre tiene US$ ${fmt.format(move?.goal.usd ?? 0)}.`}
+                </p>
+              )}
               <p className="text-sm text-muted-foreground">
                 {usd && `= US$ ${fmt.format(usd)}`}
                 {usd && rateInput === null && usdRate && " · "}
@@ -265,7 +294,11 @@ function MoveDialog({
             <Label htmlFor="move-note">Nota</Label>
             <Input id="move-note" name="note" placeholder="Opcional" />
           </div>
-          <Button type="submit" size="lg" disabled={pending}>
+          <Button
+            type="submit"
+            size="lg"
+            disabled={pending || amountInvalid || rateInvalid || exceedsBalance || exceedsUsd}
+          >
             {move?.kind === "deposit" ? "Depositar" : "Retirar"}
           </Button>
         </form>

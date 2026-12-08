@@ -107,7 +107,7 @@ export default async function SettingsPage() {
           <CardDescription>Categorizan automáticamente los pagos que llegan desde los Atajos.</CardDescription>
         </CardHeader>
         <CardContent>
-          <RuleList rules={rules} />
+          <RuleList rules={rules} categories={categories} />
         </CardContent>
       </Card>
 

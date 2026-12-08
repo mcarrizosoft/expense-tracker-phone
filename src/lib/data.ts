@@ -2,7 +2,9 @@ import "server-only"
 import { and, count, desc, eq, gte, lt, sql, type SQL } from "drizzle-orm"
 import { db } from "@/db"
 import {
+  budgets,
   categories,
+  categoryBudgets,
   fixedBills,
   fxRates,
   merchantRules,
@@ -10,7 +12,7 @@ import {
   type TxSource,
   type TxType,
 } from "@/db/schema"
-import { monthRange } from "@/lib/dates"
+import { monthRange, shiftMonth } from "@/lib/dates"
 import type { UsdKind } from "@/lib/labels"
 
 export async function getCategories() {
@@ -22,6 +24,7 @@ export async function getMerchantRules() {
     .select({
       id: merchantRules.id,
       pattern: merchantRules.pattern,
+      categoryId: merchantRules.categoryId,
       categoryName: categories.name,
       categoryEmoji: categories.emoji,
     })
@@ -179,6 +182,69 @@ export async function getTransactionStats(f: TransactionFilters, usdKind: UsdKin
 }
 
 export type TransactionWithCategory = Awaited<ReturnType<typeof getTransactions>>[number]
+
+export async function getBudgets(month: string) {
+  const [total, byCategory] = await Promise.all([
+    db.select().from(budgets).where(eq(budgets.month, month)).limit(1),
+    db
+      .select({
+        categoryId: categoryBudgets.categoryId,
+        amount: categoryBudgets.amount,
+        name: categories.name,
+        emoji: categories.emoji,
+        color: categories.color,
+      })
+      .from(categoryBudgets)
+      .innerJoin(categories, eq(categories.id, categoryBudgets.categoryId))
+      .where(eq(categoryBudgets.month, month))
+      .orderBy(categories.name),
+  ])
+  return {
+    total: total[0] ? Number(total[0].amount) : null,
+    byCategory: byCategory.map((row) => ({ ...row, amount: Number(row.amount) })),
+  }
+}
+
+/** Gastos salientes por mes, para tendencias y comparaciones. */
+export async function getMonthlyOutgoing(fromMonth: string, toMonth: string) {
+  const start = monthRange(fromMonth).start
+  const end = monthRange(toMonth).end
+  const rows = await db
+    .select({
+      month: sql<string>`to_char(${transactions.occurredAt} at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM')`,
+      total: sql<string>`coalesce(sum(${transactions.amount}) filter (where ${outgoing}), 0)`,
+    })
+    .from(transactions)
+    .where(and(gte(transactions.occurredAt, start), lt(transactions.occurredAt, end)))
+    .groupBy(sql`1`)
+
+  return new Map(rows.map((row) => [row.month, Number(row.total)]))
+}
+
+/** Gasto acumulado hasta ahora y hasta el mismo momento del mes anterior. */
+export async function getSpendingPace(month: string) {
+  const now = new Date()
+  const current = monthRange(month)
+  const previousMonth = shiftMonth(month, -1)
+  const previous = monthRange(previousMonth)
+  const previousCut = new Date(previous.start.getTime() + (now.getTime() - current.start.getTime()))
+
+  const [currentRow, previousRow] = await Promise.all([
+    db
+      .select({ total: sql<string>`coalesce(sum(${transactions.amount}) filter (where ${outgoing}), 0)` })
+      .from(transactions)
+      .where(and(gte(transactions.occurredAt, current.start), lt(transactions.occurredAt, now))),
+    db
+      .select({ total: sql<string>`coalesce(sum(${transactions.amount}) filter (where ${outgoing}), 0)` })
+      .from(transactions)
+      .where(and(gte(transactions.occurredAt, previous.start), lt(transactions.occurredAt, previousCut))),
+  ])
+
+  return {
+    spent: Number(currentRow[0].total),
+    previousSpent: Number(previousRow[0].total),
+  }
+}
 
 /** Cuentas fijas con el pago (si existe) que las cubre en el mes indicado. */
 export async function getFixedBillsStatus(month: string) {

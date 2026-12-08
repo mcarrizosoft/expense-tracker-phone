@@ -8,7 +8,9 @@ import { z } from "zod"
 import { db, withTransaction, type DbTransaction } from "@/db"
 import {
   appSettings,
+  budgets,
   categories,
+  categoryBudgets,
   fixedBills,
   merchantRules,
   monthBalances,
@@ -190,6 +192,27 @@ export async function createCategory(formData: FormData): Promise<ActionResult> 
   return { ok: true }
 }
 
+export async function updateCategory(id: number, formData: FormData): Promise<ActionResult> {
+  await requireSession()
+  const parsed = categorySchema.safeParse(Object.fromEntries(formData))
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message }
+  const [current] = await db.select().from(categories).where(eq(categories.id, id))
+  if (!current) return { ok: false, error: "La categoría ya no existe" }
+
+  if (current.name.toLowerCase() !== parsed.data.name.toLowerCase()) {
+    const [duplicate] = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(sql`lower(${categories.name}) = lower(${parsed.data.name})`)
+      .limit(1)
+    if (duplicate) return { ok: false, error: "Ya existe una categoría con ese nombre" }
+  }
+
+  await db.update(categories).set(parsed.data).where(eq(categories.id, id))
+  refresh()
+  return { ok: true }
+}
+
 export async function deleteCategory(id: number): Promise<ActionResult> {
   await requireSession()
   const [[rules], [bills]] = await Promise.all([
@@ -213,6 +236,50 @@ export async function deleteCategory(id: number): Promise<ActionResult> {
   return { ok: true }
 }
 
+const merchantRuleSchema = z.object({
+  pattern: z.string().trim().min(1, "Poné el texto del comercio").max(60),
+  categoryId: z.coerce.number().int().positive("Elegí una categoría"),
+})
+
+export async function createMerchantRule(formData: FormData): Promise<ActionResult> {
+  await requireSession()
+  const parsed = merchantRuleSchema.safeParse(Object.fromEntries(formData))
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message }
+  const [category] = await db.select({ id: categories.id }).from(categories).where(eq(categories.id, parsed.data.categoryId))
+  if (!category) return { ok: false, error: "La categoría ya no existe" }
+
+  const inserted = await db
+    .insert(merchantRules)
+    .values(parsed.data)
+    .onConflictDoNothing({ target: merchantRules.pattern })
+    .returning({ id: merchantRules.id })
+  if (inserted.length === 0) return { ok: false, error: "Ya existe una regla con ese texto" }
+  refresh()
+  return { ok: true }
+}
+
+export async function updateMerchantRule(id: number, formData: FormData): Promise<ActionResult> {
+  await requireSession()
+  const parsed = merchantRuleSchema.safeParse(Object.fromEntries(formData))
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message }
+  const [current] = await db.select().from(merchantRules).where(eq(merchantRules.id, id))
+  if (!current) return { ok: false, error: "La regla ya no existe" }
+  const [category] = await db.select({ id: categories.id }).from(categories).where(eq(categories.id, parsed.data.categoryId))
+  if (!category) return { ok: false, error: "La categoría ya no existe" }
+
+  if (current.pattern !== parsed.data.pattern) {
+    const [duplicate] = await db
+      .select({ id: merchantRules.id })
+      .from(merchantRules)
+      .where(eq(merchantRules.pattern, parsed.data.pattern))
+      .limit(1)
+    if (duplicate) return { ok: false, error: "Ya existe una regla con ese texto" }
+  }
+  await db.update(merchantRules).set(parsed.data).where(eq(merchantRules.id, id))
+  refresh()
+  return { ok: true }
+}
+
 export async function deleteMerchantRule(id: number): Promise<ActionResult> {
   await requireSession()
   await db.delete(merchantRules).where(eq(merchantRules.id, id))
@@ -230,16 +297,23 @@ const fixedBillSchema = z.object({
   dueDay: z.string().optional(),
 })
 
-export async function createFixedBill(formData: FormData): Promise<ActionResult> {
-  await requireSession()
-  const parsed = fixedBillSchema.safeParse(Object.fromEntries(formData))
-  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message }
-  const d = parsed.data
+type FixedBillParse =
+  | { error: string }
+  | {
+      values: {
+        name: string
+        categoryId: number
+        pattern: string | null
+        expectedAmount: string | null
+        dueDay: number | null
+      }
+    }
 
+function parseFixedBill(d: z.infer<typeof fixedBillSchema>): FixedBillParse {
   let expectedAmount: string | null = null
   if (d.expectedAmount?.trim()) {
     const amount = parseAmount(d.expectedAmount)
-    if (amount === null) return { ok: false, error: "Monto estimado inválido" }
+    if (amount === null) return { error: "Monto estimado inválido" } as const
     expectedAmount = amount.toFixed(2)
   }
 
@@ -247,21 +321,56 @@ export async function createFixedBill(formData: FormData): Promise<ActionResult>
   if (d.dueDay?.trim()) {
     dueDay = Number(d.dueDay)
     if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
-      return { ok: false, error: "El día de vencimiento va de 1 a 31" }
+      return { error: "El día de vencimiento va de 1 a 31" } as const
     }
   }
 
-  await db.insert(fixedBills).values({
-    name: d.name,
-    categoryId: d.categoryId,
-    pattern: d.pattern || null,
-    expectedAmount,
-    dueDay,
-  })
+  return {
+    values: {
+      name: d.name,
+      categoryId: d.categoryId,
+      pattern: d.pattern || null,
+      expectedAmount,
+      dueDay,
+    },
+  }
+}
+
+export async function createFixedBill(formData: FormData): Promise<ActionResult> {
+  await requireSession()
+  const parsed = fixedBillSchema.safeParse(Object.fromEntries(formData))
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message }
+  const result = parseFixedBill(parsed.data)
+  if ("error" in result) return { ok: false, error: result.error }
+  const [category] = await db
+    .select({ id: categories.id })
+    .from(categories)
+    .where(eq(categories.id, result.values.categoryId))
+  if (!category) return { ok: false, error: "La categoría ya no existe" }
+
+  await db.insert(fixedBills).values(result.values)
   refresh()
   return { ok: true }
 }
 
+export async function updateFixedBill(id: number, formData: FormData): Promise<ActionResult> {
+  await requireSession()
+  const parsed = fixedBillSchema.safeParse(Object.fromEntries(formData))
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message }
+  const result = parseFixedBill(parsed.data)
+  if ("error" in result) return { ok: false, error: result.error }
+  const [bill] = await db.select({ id: fixedBills.id }).from(fixedBills).where(eq(fixedBills.id, id))
+  if (!bill) return { ok: false, error: "La cuenta fija ya no existe" }
+  const [category] = await db
+    .select({ id: categories.id })
+    .from(categories)
+    .where(eq(categories.id, result.values.categoryId))
+  if (!category) return { ok: false, error: "La categoría ya no existe" }
+
+  await db.update(fixedBills).set(result.values).where(eq(fixedBills.id, id))
+  refresh()
+  return { ok: true }
+}
 const payBillSchema = z.object({
   billId: z.number().int().positive(),
   amount: z.string().min(1, "Ingresá un monto"),
@@ -606,6 +715,82 @@ export async function deleteSavingsMovement(id: number): Promise<ActionResult> {
   })
   if (result.ok) refresh()
   return result
+}
+
+// --- Presupuestos ----------------------------------------------------------
+
+export type BudgetAllocationInput = {
+  categoryId: number
+  amount: number | null
+}
+
+export type BudgetsInput = {
+  total: number | null
+  categoryBudgets: BudgetAllocationInput[]
+}
+
+const budgetsSchema = z.object({
+  total: z.number().finite().nonnegative().nullable(),
+  categoryBudgets: z
+    .array(
+      z.object({
+        categoryId: z.number().int().positive(),
+        amount: z.number().finite().nonnegative().nullable(),
+      })
+    )
+    .max(100),
+})
+
+/** Guarda o borra el presupuesto total y por categorías de un mes, en una transacción. */
+export async function saveBudgets(month: string, input: BudgetsInput): Promise<ActionResult> {
+  await requireSession()
+  if (!isValidMonth(month)) return { ok: false, error: "Mes inválido" }
+  const parsed = budgetsSchema.safeParse(input)
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message }
+  if (new Set(parsed.data.categoryBudgets.map((item) => item.categoryId)).size !== parsed.data.categoryBudgets.length) {
+    return { ok: false, error: "Hay categorías repetidas" }
+  }
+
+  const result = await withTransaction(async (tx): Promise<ActionResult> => {
+    if (parsed.data.categoryBudgets.length > 0) {
+      const rows = await tx
+        .select({ id: categories.id })
+        .from(categories)
+        .where(inArray(categories.id, parsed.data.categoryBudgets.map((item) => item.categoryId)))
+      if (rows.length !== parsed.data.categoryBudgets.length) {
+        return { ok: false, error: "Una de las categorías ya no existe" }
+      }
+    }
+
+    if (parsed.data.total === null) {
+      await tx.delete(budgets).where(eq(budgets.month, month))
+    } else {
+      await tx
+        .insert(budgets)
+        .values({ month, amount: parsed.data.total.toFixed(2) })
+        .onConflictDoUpdate({ target: budgets.month, set: { amount: parsed.data.total.toFixed(2) } })
+    }
+
+    for (const item of parsed.data.categoryBudgets) {
+      if (item.amount === null) {
+        await tx
+          .delete(categoryBudgets)
+          .where(and(eq(categoryBudgets.month, month), eq(categoryBudgets.categoryId, item.categoryId)))
+      } else {
+        await tx
+          .insert(categoryBudgets)
+          .values({ month, categoryId: item.categoryId, amount: item.amount.toFixed(2) })
+          .onConflictDoUpdate({
+            target: [categoryBudgets.month, categoryBudgets.categoryId],
+            set: { amount: item.amount.toFixed(2) },
+          })
+      }
+    }
+    return { ok: true }
+  })
+  if (!result.ok) return result
+  refresh()
+  return { ok: true }
 }
 
 // --- Dólar ----------------------------------------------------------------

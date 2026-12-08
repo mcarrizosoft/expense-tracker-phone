@@ -1,18 +1,29 @@
 "use client"
 
 import { useRef, useState, useTransition } from "react"
-import { CheckIcon, CopyIcon, EyeIcon, EyeOffIcon, XIcon } from "lucide-react"
+import { CheckIcon, CopyIcon, EyeIcon, EyeOffIcon, PencilIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 import {
   createCategory,
   createFixedBill,
+  createMerchantRule,
   deleteCategory,
   deleteFixedBill,
   deleteMerchantRule,
   setUsdKind,
+  updateCategory,
+  updateFixedBill,
+  updateMerchantRule,
 } from "@/app/actions"
 import type { Category } from "@/db/schema"
 import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import {
   Select,
@@ -25,6 +36,8 @@ import type { FixedBillStatus } from "@/lib/data"
 import type { UsdQuote } from "@/lib/fx"
 import { USD_KINDS, USD_KIND_LABELS, type UsdKind } from "@/lib/labels"
 import { formatARS } from "@/lib/money"
+
+const fmtAmount = new Intl.NumberFormat("es-AR", { minimumFractionDigits: 2 })
 
 export function CopyField({ value, secret = false }: { value: string; secret?: boolean }) {
   const [visible, setVisible] = useState(!secret)
@@ -60,6 +73,7 @@ export function CopyField({ value, secret = false }: { value: string; secret?: b
 
 export function CategoryManager({ categories }: { categories: Category[] }) {
   const [pending, startTransition] = useTransition()
+  const [editing, setEditing] = useState<Category | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
 
   function add(formData: FormData) {
@@ -71,12 +85,23 @@ export function CategoryManager({ categories }: { categories: Category[] }) {
     })
   }
 
+  function saveEdit(formData: FormData) {
+    if (!editing) return
+    startTransition(async () => {
+      const res = await updateCategory(editing.id, formData)
+      if (!res.ok) return void toast.error(res.error)
+      toast.success("Categoría actualizada")
+      setEditing(null)
+    })
+  }
+
   function remove(c: Category) {
     if (!confirm(`¿Borrar "${c.name}"? Los movimientos quedan sin categoría.`)) return
     startTransition(async () => {
       const res = await deleteCategory(c.id)
       if (!res.ok) return void toast.error(res.error)
       toast.success("Categoría borrada")
+      setEditing(null)
     })
   }
 
@@ -86,15 +111,24 @@ export function CategoryManager({ categories }: { categories: Category[] }) {
         {categories.map((c) => (
           <span
             key={c.id}
-            className="flex items-center gap-1.5 rounded-full border py-1.5 pr-1.5 pl-3 text-sm"
+            className="flex items-center gap-1 rounded-full border py-1.5 pr-1 pl-3 text-sm"
             style={{ borderColor: c.color }}
           >
             {c.emoji} {c.name}
             <button
               type="button"
               disabled={pending}
+              onClick={() => setEditing(c)}
+              className="flex size-11 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground md:size-8"
+              aria-label={`Editar ${c.name}`}
+            >
+              <PencilIcon className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={pending}
               onClick={() => remove(c)}
-              className="-my-3 -mr-2 flex size-11 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground md:-my-1 md:size-7"
+              className="-my-3 -mr-2 flex size-11 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground md:-my-1 md:size-8"
               aria-label={`Borrar ${c.name}`}
             >
               <XIcon className="size-3.5" />
@@ -123,50 +157,168 @@ export function CategoryManager({ categories }: { categories: Category[] }) {
           </Button>
         </div>
       </form>
+
+      <Dialog open={!!editing} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Editar categoría</DialogTitle>
+            <DialogDescription>Cambian los movimientos ya guardados con esta categoría.</DialogDescription>
+          </DialogHeader>
+          {editing && (
+            <form action={saveEdit} className="grid gap-3">
+              <div className="flex gap-2">
+                <Input name="emoji" defaultValue={editing.emoji} className="w-14 shrink-0 text-center text-lg" aria-label="Emoji" />
+                <Input name="name" defaultValue={editing.name} required className="min-w-0 flex-1" />
+              </div>
+              <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                <input
+                  type="color"
+                  name="color"
+                  defaultValue={editing.color}
+                  className="size-10 cursor-pointer rounded-lg border bg-transparent p-1"
+                />
+                Color
+              </label>
+              <Button type="submit" size="lg" disabled={pending}>
+                Guardar cambios
+              </Button>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
 
 export function RuleList({
   rules,
+  categories,
 }: {
-  rules: { id: number; pattern: string; categoryName: string; categoryEmoji: string }[]
+  rules: { id: number; pattern: string; categoryId: number; categoryName: string; categoryEmoji: string }[]
+  categories: Category[]
 }) {
   const [pending, startTransition] = useTransition()
+  const [editing, setEditing] = useState<(typeof rules)[number] | null>(null)
+  const [newCategoryId, setNewCategoryId] = useState("")
+  const [editCategoryId, setEditCategoryId] = useState("")
+  const [formKey, setFormKey] = useState(0)
 
-  if (rules.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Todavía no hay reglas. Al editar un movimiento con comercio, marcá &quot;Usar siempre esta
-        categoría&quot; y los próximos pagos ahí se categorizan solos.
-      </p>
-    )
+  function add(formData: FormData) {
+    formData.set("categoryId", newCategoryId)
+    startTransition(async () => {
+      const res = await createMerchantRule(formData)
+      if (!res.ok) return void toast.error(res.error)
+      toast.success("Regla creada")
+      setNewCategoryId("")
+      setFormKey((key) => key + 1)
+    })
+  }
+
+  function saveEdit(formData: FormData) {
+    if (!editing) return
+    startTransition(async () => {
+      const res = await updateMerchantRule(editing.id, formData)
+      if (!res.ok) return void toast.error(res.error)
+      toast.success("Regla actualizada")
+      setEditing(null)
+    })
   }
 
   return (
-    <ul className="divide-y">
-      {rules.map((r) => (
-        <li key={r.id} className="flex items-center gap-2 py-2 text-sm">
-          <span className="flex-1 truncate">
-            Contiene <b>&quot;{r.pattern}&quot;</b> → {r.categoryEmoji} {r.categoryName}
-          </span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            disabled={pending}
-            aria-label="Borrar regla"
-            onClick={() =>
-              startTransition(async () => {
-                await deleteMerchantRule(r.id)
-                toast.success("Regla borrada")
-              })
-            }
-          >
-            <XIcon />
-          </Button>
-        </li>
-      ))}
-    </ul>
+    <div className="grid gap-4">
+      {rules.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          Todavía no hay reglas. Podés crearlas acá o marcar &quot;Usar siempre esta categoría&quot;
+          al editar un movimiento con comercio.
+        </p>
+      ) : (
+        <ul className="divide-y">
+          {rules.map((r) => (
+            <li key={r.id} className="flex items-center gap-2 py-2 text-sm">
+              <span className="min-w-0 flex-1 truncate">
+                Contiene <b>&quot;{r.pattern}&quot;</b> → {r.categoryEmoji} {r.categoryName}
+              </span>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={pending}
+                aria-label={`Editar regla ${r.pattern}`}
+                onClick={() => {
+                  setEditing(r)
+                  setEditCategoryId(String(r.categoryId))
+                }}
+              >
+                <PencilIcon />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={pending}
+                aria-label={`Borrar regla ${r.pattern}`}
+                onClick={() =>
+                  startTransition(async () => {
+                    const res = await deleteMerchantRule(r.id)
+                    if (!res.ok) return void toast.error(res.error)
+                    toast.success("Regla borrada")
+                  })
+                }
+              >
+                <XIcon />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <form key={formKey} action={add} className="grid gap-3 rounded-xl border border-dashed p-3">
+        <div className="text-xs font-medium text-muted-foreground">Nueva regla</div>
+        <Input name="pattern" placeholder="Texto del comercio, ej: Coto" required />
+        <Select value={newCategoryId} onValueChange={setNewCategoryId}>
+          <SelectTrigger className="w-full" aria-label="Categoría de la regla">
+            <SelectValue placeholder="Categoría" />
+          </SelectTrigger>
+          <SelectContent>
+            {categories.map((c) => (
+              <SelectItem key={c.id} value={String(c.id)}>
+                {c.emoji} {c.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button type="submit" disabled={pending || !newCategoryId}>
+          Crear regla
+        </Button>
+      </form>
+
+      <Dialog open={!!editing} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Editar regla</DialogTitle>
+            <DialogDescription>Los pagos cuyo comercio contenga este texto se categorizan solos.</DialogDescription>
+          </DialogHeader>
+          {editing && (
+            <form action={saveEdit} className="grid gap-3">
+              <Input name="pattern" defaultValue={editing.pattern} required />
+              <Select value={editCategoryId} onValueChange={setEditCategoryId}>
+                <SelectTrigger className="w-full" aria-label="Categoría de la regla">
+                  <SelectValue placeholder="Categoría" />
+                </SelectTrigger>
+                <SelectContent>
+                  {categories.map((c) => (
+                    <SelectItem key={c.id} value={String(c.id)}>
+                      {c.emoji} {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button type="submit" size="lg" disabled={pending}>
+                Guardar regla
+              </Button>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
   )
 }
 
@@ -179,6 +331,8 @@ export function FixedBillManager({
 }) {
   const [pending, startTransition] = useTransition()
   const [categoryId, setCategoryId] = useState<string>("")
+  const [editing, setEditing] = useState<FixedBillStatus | null>(null)
+  const [editCategoryId, setEditCategoryId] = useState("")
   const [formKey, setFormKey] = useState(0)
 
   function add(formData: FormData) {
@@ -192,11 +346,24 @@ export function FixedBillManager({
     })
   }
 
+  function saveEdit(formData: FormData) {
+    if (!editing) return
+    formData.set("categoryId", editCategoryId)
+    startTransition(async () => {
+      const res = await updateFixedBill(editing.id, formData)
+      if (!res.ok) return void toast.error(res.error)
+      toast.success("Cuenta fija actualizada")
+      setEditing(null)
+    })
+  }
+
   function remove(b: FixedBillStatus) {
     if (!confirm(`¿Quitar "${b.name}" de las cuentas fijas? Los pagos ya registrados no se borran.`)) return
     startTransition(async () => {
-      await deleteFixedBill(b.id)
+      const res = await deleteFixedBill(b.id)
+      if (!res.ok) return void toast.error(res.error)
       toast.success("Cuenta fija quitada")
+      setEditing(null)
     })
   }
 
@@ -222,7 +389,19 @@ export function FixedBillManager({
               </div>
               <Button
                 variant="ghost"
-                size="icon"
+                size="icon-sm"
+                disabled={pending}
+                aria-label={`Editar ${b.name}`}
+                onClick={() => {
+                  setEditing(b)
+                  setEditCategoryId(String(b.categoryId))
+                }}
+              >
+                <PencilIcon />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
                 disabled={pending}
                 aria-label={`Quitar ${b.name}`}
                 onClick={() => remove(b)}
@@ -263,6 +442,50 @@ export function FixedBillManager({
           Agregar cuenta fija
         </Button>
       </form>
+
+      <Dialog open={!!editing} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Editar cuenta fija</DialogTitle>
+            <DialogDescription>Los pagos ya registrados no cambian.</DialogDescription>
+          </DialogHeader>
+          {editing && (
+            <form action={saveEdit} className="grid gap-3">
+              <Input name="name" defaultValue={editing.name} required />
+              <Select value={editCategoryId} onValueChange={setEditCategoryId}>
+                <SelectTrigger className="w-full" aria-label="Categoría de la cuenta fija">
+                  <SelectValue placeholder="Categoría" />
+                </SelectTrigger>
+                <SelectContent>
+                  {categories.map((c) => (
+                    <SelectItem key={c.id} value={String(c.id)}>
+                      {c.emoji} {c.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <div className="grid grid-cols-2 gap-3">
+                <Input
+                  name="expectedAmount"
+                  inputMode="decimal"
+                  placeholder="Monto aprox."
+                  defaultValue={editing.expectedAmount === null ? "" : fmtAmount.format(editing.expectedAmount)}
+                />
+                <Input
+                  name="dueDay"
+                  inputMode="numeric"
+                  placeholder="Vence el día…"
+                  defaultValue={editing.dueDay ?? ""}
+                />
+              </div>
+              <Input name="pattern" placeholder="El comercio empieza con… (opcional)" defaultValue={editing.pattern ?? ""} />
+              <Button type="submit" size="lg" disabled={pending || !editCategoryId}>
+                Guardar cambios
+              </Button>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

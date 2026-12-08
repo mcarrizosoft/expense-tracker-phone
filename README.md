@@ -6,6 +6,8 @@ Web app personal (Next.js + shadcn/ui + Neon Postgres) para llevar los gastos de
 - **Mercado Pago / Lemon / Galicia:** al cerrar la app, el iPhone pregunta *¿Qué hiciste?* (pago, transferencia, ingreso o "solo consulté el saldo") y el monto.
 - Dashboard mensual con total gastado, ingresos, balance, comparación mensual, gráfico por categoría y por medio de pago.
 - Búsqueda, filtros combinados, agrupación diaria y exportación CSV de movimientos.
+- Presupuesto mensual total y por categoría, con ritmo comparado contra el mes anterior y tendencia de 6 meses.
+- Edición completa de categorías, reglas por comercio y cuentas fijas.
 - Reglas por comercio para categorizar automáticamente; lo que llega sin categoría queda "Por revisar".
 - Instalable como app en el iPhone (Safari → Compartir → *Agregar a inicio*).
 

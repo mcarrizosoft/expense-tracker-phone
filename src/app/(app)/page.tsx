@@ -2,20 +2,23 @@ import Link from "next/link"
 import { after } from "next/server"
 import { BellIcon, ListChecksIcon, PiggyBankIcon, PlusIcon, SparklesIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { BalanceCard } from "@/components/balance-card"
-import { DollarCard } from "@/components/dollar-card"
+import { BudgetPanel } from "@/components/budget-panel"
+import { DollarCard, Change } from "@/components/dollar-card"
 import { CategoryChart } from "@/components/category-chart"
 import { FixedBillsCard } from "@/components/fixed-bills-card"
 import { MonthSwitcher } from "@/components/month-switcher"
 import { TransactionList } from "@/components/transaction-list"
-import { getCategories, getFixedBillsStatus, getMonthSummary, getTransactions } from "@/lib/data"
+import { getBudgets, getCategories, getFixedBillsStatus, getMonthSummary, getMonthlyOutgoing, getSpendingPace, getTransactions } from "@/lib/data"
 import { getBalances, getSavingsGoals } from "@/lib/balance"
-import { arDate, currentMonth, isValidMonth, monthLabel, monthLastDate, monthName, monthRange, shiftMonth } from "@/lib/dates"
+import { paceStatus } from "@/lib/budget"
+import { arDate, currentMonth, isValidMonth, monthLabel, monthLastDate, monthName, monthRange, shiftMonth, todayDay } from "@/lib/dates"
 import { ensureRates, getQuotes, getRateLookup, getUsdFlows, getUsdKind, withUsd } from "@/lib/fx"
 import { USD_KIND_LABELS } from "@/lib/labels"
 import { SOURCE_LABELS } from "@/lib/labels"
 import { formatARS } from "@/lib/money"
+import { cn } from "@/lib/utils"
 
 export default async function DashboardPage({
   searchParams,
@@ -29,18 +32,23 @@ export default async function DashboardPage({
   after(ensureRates)
   const usdKind = await getUsdKind()
 
-  const [summary, prevSummary, recent, categories, bills, balances, goals, quotes, rateOn, usdFlows] = await Promise.all([
-    getMonthSummary(month),
-    getMonthSummary(prevMonth),
-    getTransactions({ month, limit: 8 }),
-    getCategories(),
-    getFixedBillsStatus(month),
-    getBalances(month),
-    getSavingsGoals(),
-    getQuotes(),
-    getRateLookup(usdKind, arDate(monthRange(prevMonth).start)),
-    getUsdFlows(usdKind, prevMonth, month),
-  ])
+  const trendMonths = Array.from({ length: 6 }, (_, index) => shiftMonth(month, index - 5))
+  const [summary, prevSummary, recent, categories, bills, balances, goals, quotes, rateOn, usdFlows, budgetData, outgoingByMonth, spendingPace] =
+    await Promise.all([
+      getMonthSummary(month),
+      getMonthSummary(prevMonth),
+      getTransactions({ month, limit: 8 }),
+      getCategories(),
+      getFixedBillsStatus(month),
+      getBalances(month),
+      getSavingsGoals(),
+      getQuotes(),
+      getRateLookup(usdKind, arDate(monthRange(prevMonth).start)),
+      getUsdFlows(usdKind, prevMonth, month),
+      getBudgets(month),
+      getMonthlyOutgoing(trendMonths[0], month),
+      getSpendingPace(month),
+    ])
   const balance = balances.get(month) ?? {
     month,
     opening: 0,
@@ -63,6 +71,17 @@ export default async function DashboardPage({
   const prev = month === currentMonth() ? balances.get(prevMonth) : undefined
   const showCloseBanner = !!prev && !prev.closedAt && prev.closing > 0
   const maxSource = Math.max(1, ...summary.bySource.map((s) => s.total))
+  const daysInMonth = Number(monthLastDate(month).split("-")[2])
+  const pace =
+    month === currentMonth()
+      ? paceStatus(spendingPace.spent, spendingPace.previousSpent, todayDay(), daysInMonth)
+      : null
+  const trend = trendMonths.map((trendMonth) => ({
+    month: trendMonth,
+    label: monthName(trendMonth),
+    total: outgoingByMonth.get(trendMonth) ?? 0,
+  }))
+  const maxTrend = Math.max(1, ...trend.map((item) => item.total))
 
   return (
     <div className="grid gap-4">
@@ -118,6 +137,50 @@ export default async function DashboardPage({
         </Button>
       </div>
 
+      <BudgetPanel
+        month={month}
+        monthLabel={monthName(month)}
+        categories={categories}
+        total={budgetData.total}
+        categoryBudgets={budgetData.byCategory}
+        spent={summary.out}
+        spentByCategory={summary.byCategory.map((item) => ({
+          categoryId: item.categoryId,
+          total: item.total,
+        }))}
+      />
+
+      {pace && (spendingPace.spent > 0 || spendingPace.previousSpent > 0) && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Ritmo del mes</CardTitle>
+            <CardDescription>
+              Comparado con lo que habías gastado a esta altura de {monthName(prevMonth)}.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <span className="text-2xl font-semibold tabular-nums">
+                {formatARS(spendingPace.spent)}
+              </span>
+              <span className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Change value={pace.change} />
+                <span className="tabular-nums">antes: {formatARS(spendingPace.previousSpent)}</span>
+              </span>
+            </div>
+            <p className="text-sm text-muted-foreground tabular-nums">
+              Si seguís así, cerrás el mes alrededor de <b>{formatARS(pace.projected)}</b>.
+            </p>
+            {pace.faster && (
+              <p className="rounded-lg bg-orange-500/10 p-3 text-sm text-orange-700 dark:text-orange-300">
+                Estás gastando más rápido que el mes pasado. Vale la pena revisar las categorías con
+                presupuesto.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       <FixedBillsCard bills={bills} month={month} />
 
       <Card>
@@ -130,6 +193,43 @@ export default async function DashboardPage({
           ) : (
             <p className="py-6 text-center text-sm text-muted-foreground">Todavía no hay gastos este mes.</p>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Últimos 6 meses</CardTitle>
+          <CardDescription>Gastos salientes de cada mes, incluido el actual.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3">
+          {trend.map((item) => {
+            const percent = (item.total / maxTrend) * 100
+            return (
+              <div key={item.month} className="grid gap-1">
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className={cn(item.month === month && "font-semibold")}>
+                    <span className="capitalize">{item.label}</span>
+                  </span>
+                  <span className={cn("tabular-nums", item.month === month && "font-semibold")}>
+                    {formatARS(item.total)}
+                  </span>
+                </div>
+                <div
+                  className="h-1.5 overflow-hidden rounded-full bg-muted"
+                  role="progressbar"
+                  aria-label={`Gastos de ${item.label}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(percent)}
+                >
+                  <div
+                    className={cn("h-full rounded-full", item.month === month ? "bg-primary" : "bg-muted-foreground/50")}
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+              </div>
+            )
+          })}
         </CardContent>
       </Card>
 

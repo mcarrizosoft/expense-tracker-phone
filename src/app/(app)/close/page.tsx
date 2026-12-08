@@ -1,8 +1,10 @@
+import { after } from "next/server"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CloseMonthForm, OpeningBalanceForm } from "@/components/close-month-form"
 import { MonthSwitcher } from "@/components/month-switcher"
 import { getMonthBalance, getSavingsGoals } from "@/lib/balance"
 import { currentMonth, isValidMonth, monthName, shiftMonth } from "@/lib/dates"
+import { ensureRates, getQuotes, getUsdKind } from "@/lib/fx"
 import { formatARS } from "@/lib/money"
 import { cn } from "@/lib/utils"
 
@@ -22,7 +24,15 @@ export default async function CloseMonthPage({
 }) {
   const { month: monthParam } = await searchParams
   const month = isValidMonth(monthParam) ? monthParam : shiftMonth(currentMonth(), -1)
-  const [balance, goals] = await Promise.all([getMonthBalance(month), getSavingsGoals()])
+  after(ensureRates)
+  const [balance, goals, quotes, usdKind] = await Promise.all([
+    getMonthBalance(month),
+    getSavingsGoals(),
+    getQuotes(),
+    getUsdKind(),
+  ])
+  const quote = quotes.find((item) => item.kind === usdKind) ?? null
+  const usdRate = quote ? { value: quote.sell, label: quote.label } : null
   const label = monthName(month)
   const next = monthName(shiftMonth(month, 1))
 
@@ -58,6 +68,7 @@ export default async function CloseMonthPage({
         monthLabel={label}
         nextMonthLabel={next}
         isPastMonth={month < currentMonth()}
+        usdRate={usdRate}
       />
     </div>
   )
