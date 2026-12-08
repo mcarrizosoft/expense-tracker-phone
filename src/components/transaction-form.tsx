@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea"
 import type { FixedBillOption, TransactionWithCategory } from "@/lib/data"
 import { toLocalInputValue } from "@/lib/dates"
 import { SOURCE_LABELS, TYPE_LABELS } from "@/lib/labels"
+import { parseAmount } from "@/lib/money"
 import { cn } from "@/lib/utils"
 
 const amountFormatter = new Intl.NumberFormat("es-AR", { minimumFractionDigits: 2 })
@@ -51,7 +52,11 @@ export function TransactionForm({
   const initialCategory = initial?.categoryId ?? defaults?.categoryId
   const [categoryId, setCategoryId] = useState<string>(initialCategory ? String(initialCategory) : "none")
   const [merchant, setMerchant] = useState(initial?.merchant ?? defaults?.merchant ?? "")
+  const [type, setType] = useState<TxType>(initial?.type ?? defaults?.type ?? "expense")
   const initialAmount = initial ? Number(initial.amount) : defaults?.amount
+  const [amount, setAmount] = useState(initialAmount ? amountFormatter.format(initialAmount) : "")
+  const amountValue = amount.trim() ? parseAmount(amount) : null
+  const amountInvalid = Boolean(amount.trim() && amountValue === null)
   const [fixedBillId, setFixedBillId] = useState<string>(
     initial?.fixedBillId ? String(initial.fixedBillId) : "none"
   )
@@ -64,6 +69,7 @@ export function TransactionForm({
   const [formKey, setFormKey] = useState(0)
 
   function submit(formData: FormData) {
+    if (amountInvalid) return
     formData.set("categoryId", categoryId)
     formData.set("fixedBillId", fixedBillId)
     startTransition(async () => {
@@ -87,6 +93,8 @@ export function TransactionForm({
       if (!initial) {
         setCategoryId("none")
         setFixedBillId("none")
+        setType("expense")
+        setAmount("")
         setMerchant("")
         setFormKey((k) => k + 1)
       }
@@ -110,17 +118,32 @@ export function TransactionForm({
             placeholder="0,00"
             required
             autoFocus={!initial}
-            defaultValue={initialAmount ? amountFormatter.format(initialAmount) : ""}
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            aria-invalid={amountInvalid}
+            aria-describedby={amountInvalid ? "amount-error" : undefined}
             className="h-14 pl-8 text-2xl font-semibold tabular-nums md:text-2xl"
           />
         </div>
+        {amountInvalid && (
+          <p id="amount-error" role="alert" className="text-sm text-destructive">
+            Ingresá un monto válido, por ejemplo 1.250,50.
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-3">
         <div className="grid min-w-0 gap-2">
-          <Label>Tipo</Label>
-          <Select name="type" defaultValue={initial?.type ?? defaults?.type ?? "expense"}>
-            <SelectTrigger className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
+          <Label htmlFor="transaction-type">Tipo</Label>
+          <Select
+            name="type"
+            value={type}
+            onValueChange={(value) => {
+              setType(value as TxType)
+              if (value !== "expense") setFixedBillId("none")
+            }}
+          >
+            <SelectTrigger id="transaction-type" className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -133,9 +156,9 @@ export function TransactionForm({
           </Select>
         </div>
         <div className="grid min-w-0 gap-2">
-          <Label>Medio</Label>
+          <Label htmlFor="transaction-source">Medio</Label>
           <Select name="source" defaultValue={initial?.source ?? defaults?.source ?? "manual"}>
-            <SelectTrigger className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
+            <SelectTrigger id="transaction-source" className="w-full min-w-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -150,14 +173,15 @@ export function TransactionForm({
       </div>
 
       <div className="grid gap-2">
-        <Label>Categoría</Label>
-        <div className="flex flex-wrap gap-2">
+        <Label id="transaction-category-label">Categoría</Label>
+        <div className="flex flex-wrap gap-2" role="group" aria-labelledby="transaction-category-label">
           {categories.map((c) => {
             const selected = categoryId === String(c.id)
             return (
               <button
                 key={c.id}
                 type="button"
+                aria-pressed={selected}
                 onClick={() => setCategoryId(selected ? "none" : String(c.id))}
                 className={cn(
                   "flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm transition-colors",
@@ -174,11 +198,11 @@ export function TransactionForm({
         </div>
       </div>
 
-      {fixedBills.length > 0 && (
+      {type === "expense" && fixedBills.length > 0 && (
         <div className="grid gap-2">
-          <Label>Pago de cuenta fija</Label>
+          <Label htmlFor="transaction-fixed-bill">Pago de cuenta fija</Label>
           <Select value={fixedBillId} onValueChange={chooseBill}>
-            <SelectTrigger className="w-full">
+            <SelectTrigger id="transaction-fixed-bill" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -210,30 +234,42 @@ export function TransactionForm({
         )}
       </div>
 
-      <div className="grid gap-2">
-        <Label htmlFor="description">Nota</Label>
-        <Textarea
-          id="description"
-          name="description"
-          rows={2}
-          placeholder="Opcional"
-          defaultValue={initial?.description ?? ""}
-        />
-      </div>
+      <details className="grid gap-3 rounded-xl border border-dashed p-3">
+        <summary className="cursor-pointer text-sm font-medium text-muted-foreground select-none">
+          Más detalles (nota y fecha)
+        </summary>
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <Label htmlFor="description">Nota</Label>
+            <Textarea
+              id="description"
+              name="description"
+              rows={2}
+              placeholder="Opcional"
+              defaultValue={initial?.description ?? ""}
+            />
+          </div>
 
-      <div className="grid gap-2">
-        <Label htmlFor="occurredAt">Fecha y hora</Label>
-        <Input
-          id="occurredAt"
-          name="occurredAt"
-          type="datetime-local"
-          defaultValue={toLocalInputValue(initial?.occurredAt ?? new Date())}
-        />
-      </div>
+          <div className="grid gap-2">
+            <Label htmlFor="occurredAt">Fecha y hora</Label>
+            <Input
+              id="occurredAt"
+              name="occurredAt"
+              type="datetime-local"
+              defaultValue={toLocalInputValue(initial?.occurredAt ?? new Date())}
+            />
+          </div>
+        </div>
+      </details>
 
-      <Button type="submit" size="lg" disabled={pending}>
-        {pending ? "Guardando…" : initial ? "Guardar cambios" : "Agregar movimiento"}
+      <Button type="submit" size="lg" disabled={pending || amountInvalid}>
+        {pending ? "Guardando…" : initial ? "Guardar cambios" : "Agregar y cargar otro"}
       </Button>
+      {!initial && (
+        <p className="text-center text-xs text-muted-foreground">
+          El formulario se limpia después de guardar, para cargar varios movimientos seguidos.
+        </p>
+      )}
     </form>
   )
 }

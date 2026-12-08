@@ -2,13 +2,19 @@ import "server-only"
 import { and, count, desc, eq, gte, lt, sql, type SQL } from "drizzle-orm"
 import { db } from "@/db"
 import {
+  budgets,
   categories,
+  categoryBudgets,
   fixedBills,
+  fxRates,
   merchantRules,
   transactions,
   type TxSource,
+  type TxType,
 } from "@/db/schema"
-import { monthRange } from "@/lib/dates"
+import { previousPaceCutoff } from "@/lib/budget"
+import { monthRange, shiftMonth } from "@/lib/dates"
+import type { UsdKind } from "@/lib/labels"
 
 export async function getCategories() {
   return db.select().from(categories).orderBy(categories.name)
@@ -19,6 +25,7 @@ export async function getMerchantRules() {
     .select({
       id: merchantRules.id,
       pattern: merchantRules.pattern,
+      categoryId: merchantRules.categoryId,
       categoryName: categories.name,
       categoryEmoji: categories.emoji,
     })
@@ -109,12 +116,15 @@ export async function getMonthSummary(month: string) {
 export type TransactionFilters = {
   month: string
   source?: TxSource
+  type?: TxType
   categoryId?: number | "none"
+  query?: string
   pendingOnly?: boolean
   limit?: number
+  offset?: number
 }
 
-export async function getTransactions(f: TransactionFilters) {
+function transactionConditions(f: TransactionFilters) {
   const { start, end } = monthRange(f.month)
   const where: SQL[] = []
   if (f.pendingOnly) {
@@ -123,9 +133,20 @@ export async function getTransactions(f: TransactionFilters) {
     where.push(gte(transactions.occurredAt, start), lt(transactions.occurredAt, end))
   }
   if (f.source) where.push(eq(transactions.source, f.source))
+  if (f.type) where.push(eq(transactions.type, f.type))
+  if (f.query) {
+    const pattern = `%${f.query.replace(/[\\%_]/g, "\\$&")}%`
+    where.push(sql`(
+      ${transactions.merchant} ilike ${pattern} escape '\\'
+      or ${transactions.description} ilike ${pattern} escape '\\'
+    )`)
+  }
   if (f.categoryId === "none") where.push(sql`${transactions.categoryId} is null`)
   else if (f.categoryId) where.push(eq(transactions.categoryId, f.categoryId))
+  return where
+}
 
+export async function getTransactions(f: TransactionFilters) {
   const rows = await db
     .select({
       tx: transactions,
@@ -133,14 +154,98 @@ export async function getTransactions(f: TransactionFilters) {
     })
     .from(transactions)
     .leftJoin(categories, eq(transactions.categoryId, categories.id))
-    .where(and(...where))
+    .where(and(...transactionConditions(f)))
     .orderBy(desc(transactions.occurredAt), desc(transactions.id))
-    .limit(f.limit ?? 500)
+    .limit(f.limit ?? 50)
+    .offset(f.offset ?? 0)
 
   return rows.map((r) => ({ ...r.tx, category: r.category }))
 }
 
+export async function getTransactionStats(f: TransactionFilters, usdKind: UsdKind) {
+  const historicalRate = sql`(
+    select f.sell from ${fxRates} f
+    where f.kind = ${usdKind}
+      and f.date <= to_char(${transactions.occurredAt} at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM-DD')
+    order by f.date desc
+    limit 1
+  )`
+  const [stats] = await db
+    .select({
+      count: count(),
+      spent: sql<string>`coalesce(sum(${transactions.amount}) filter (where ${outgoing}), 0)`,
+      spentUsd: sql<string>`coalesce(sum(${transactions.amount} / ${historicalRate}) filter (where ${outgoing}), 0)`,
+    })
+    .from(transactions)
+    .where(and(...transactionConditions(f)))
+
+  return { count: stats.count, spent: Number(stats.spent), spentUsd: Number(stats.spentUsd) }
+}
+
 export type TransactionWithCategory = Awaited<ReturnType<typeof getTransactions>>[number]
+
+export async function getBudgets(month: string) {
+  const [total, byCategory] = await Promise.all([
+    db.select().from(budgets).where(eq(budgets.month, month)).limit(1),
+    db
+      .select({
+        categoryId: categoryBudgets.categoryId,
+        amount: categoryBudgets.amount,
+        name: categories.name,
+        emoji: categories.emoji,
+        color: categories.color,
+      })
+      .from(categoryBudgets)
+      .innerJoin(categories, eq(categories.id, categoryBudgets.categoryId))
+      .where(eq(categoryBudgets.month, month))
+      .orderBy(categories.name),
+  ])
+  return {
+    total: total[0] ? Number(total[0].amount) : null,
+    byCategory: byCategory.map((row) => ({ ...row, amount: Number(row.amount) })),
+  }
+}
+
+/** Gastos salientes por mes, para tendencias y comparaciones. */
+export async function getMonthlyOutgoing(fromMonth: string, toMonth: string) {
+  const start = monthRange(fromMonth).start
+  const end = monthRange(toMonth).end
+  const rows = await db
+    .select({
+      month: sql<string>`to_char(${transactions.occurredAt} at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM')`,
+      total: sql<string>`coalesce(sum(${transactions.amount}) filter (where ${outgoing}), 0)`,
+    })
+    .from(transactions)
+    .where(and(gte(transactions.occurredAt, start), lt(transactions.occurredAt, end)))
+    .groupBy(sql`1`)
+
+  return new Map(rows.map((row) => [row.month, Number(row.total)]))
+}
+
+/** Gasto acumulado hasta ahora y hasta el mismo momento del mes anterior. */
+export async function getSpendingPace(month: string) {
+  const now = new Date()
+  const current = monthRange(month)
+  const previousMonth = shiftMonth(month, -1)
+  const previous = monthRange(previousMonth)
+  const previousCut = previousPaceCutoff(current.start, previous.start, previous.end, now)
+
+  const [currentRow, previousRow] = await Promise.all([
+    db
+      .select({ total: sql<string>`coalesce(sum(${transactions.amount}) filter (where ${outgoing}), 0)` })
+      .from(transactions)
+      .where(and(gte(transactions.occurredAt, current.start), lt(transactions.occurredAt, now))),
+    db
+      .select({ total: sql<string>`coalesce(sum(${transactions.amount}) filter (where ${outgoing}), 0)` })
+      .from(transactions)
+      .where(and(gte(transactions.occurredAt, previous.start), lt(transactions.occurredAt, previousCut))),
+  ])
+
+  return {
+    spent: Number(currentRow[0].total),
+    previousSpent: Number(previousRow[0].total),
+  }
+}
 
 /** Cuentas fijas con el pago (si existe) que las cubre en el mes indicado. */
 export async function getFixedBillsStatus(month: string) {
@@ -167,12 +272,14 @@ export async function getFixedBillsStatus(month: string) {
       select sum(t.amount) as amount, max(t.occurred_at) as occurred_at
       from ${transactions} t
       where t.fixed_bill_id = b.id
+        and t.type = 'expense'
         and t.occurred_at >= ${start.toISOString()} and t.occurred_at < ${end.toISOString()}
       having count(*) > 0
     ) p on true
     left join lateral (
       select t.source from ${transactions} t
       where t.fixed_bill_id = b.id
+        and t.type = 'expense'
       order by t.occurred_at desc
       limit 1
     ) ls on true
@@ -209,6 +316,7 @@ export async function fixedBillForMerchant(merchant: string | null | undefined, 
         and not exists (
           select 1 from ${transactions} t
           where t.fixed_bill_id = ${fixedBills.id}
+            and t.type = 'expense'
             and t.occurred_at >= ${start.toISOString()} and t.occurred_at < ${end.toISOString()}
         )`
     )

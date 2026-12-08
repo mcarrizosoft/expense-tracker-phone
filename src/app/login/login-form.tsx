@@ -21,9 +21,13 @@ export function LoginForm({ next }: { next?: string }) {
           autoComplete="current-password"
           required
           autoFocus
+          aria-invalid={state && !state.ok ? true : undefined}
+          aria-describedby={state && !state.ok ? "login-error" : undefined}
         />
       </div>
-      {state && !state.ok && <p className="text-sm text-destructive">{state.error}</p>}
+      {state && !state.ok && (
+        <p id="login-error" role="alert" className="text-sm text-destructive">{state.error}</p>
+      )}
       <Button type="submit" size="lg" disabled={pending}>
         {pending ? "Entrando…" : "Entrar"}
       </Button>

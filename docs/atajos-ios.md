@@ -26,6 +26,9 @@ Se usa desde las automatizaciones de Mercado Pago, Lemon y Galicia (y podés pon
      - `type` → variable `tipo`
      - `source` → *Entrada del atajo*
      - `merchant` → variable `detalle`
+      - `eventId` → variable `evento`
+
+   Antes de esta llamada, agregá **Generar UUID → Establecer variable `evento`** una sola vez. Reutilizá ese UUID si reintentás el mismo envío; no generes uno nuevo en cada reintento.
 7. **Mostrar notificación**: `Gasto registrado ✅`.
 
 ## B. Automatización al cerrar Mercado Pago / Lemon / Galicia
@@ -47,6 +50,7 @@ Se usa desde las automatizaciones de Mercado Pago, Lemon y Galicia (y podés pon
    - `merchant` → *Entrada del atajo* → **Comercio**
    - `source` → `apple_pay`
    - `type` → `expense`
+   - `eventId` → variable `evento`, creada una sola vez con **Generar UUID** al inicio del atajo
 
 El disparador "Transacción" solo se ejecuta con pagos **Apple Pay** de tarjetas cargadas en Wallet. Los pagos con QR desde Mercado Pago los cubre la automatización B.
 

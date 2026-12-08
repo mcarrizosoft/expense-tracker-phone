@@ -84,9 +84,9 @@ export function PayBillButton({
               </div>
             </div>
             <div className="grid gap-2">
-              <Label>Con qué pagaste</Label>
+              <Label htmlFor={`pay-source-${billId}`}>Con qué pagaste</Label>
               <Select value={source} onValueChange={(v) => setSource(v as TxSource)}>
-                <SelectTrigger className="w-full">
+                <SelectTrigger id={`pay-source-${billId}`} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

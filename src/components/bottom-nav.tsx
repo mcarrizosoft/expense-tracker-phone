@@ -17,7 +17,7 @@ export function BottomNav({ pending }: { pending: number }) {
   const pathname = usePathname()
 
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur md:static md:border-t-0 md:bg-transparent md:pb-0 md:backdrop-blur-none">
+    <nav aria-label="Navegación principal" className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur md:static md:border-t-0 md:bg-transparent md:pb-0 md:backdrop-blur-none">
       <ul className="mx-auto grid max-w-2xl grid-cols-5 md:flex md:gap-1">
         {items.map(({ href, label, icon: Icon }) => {
           const active = href === "/" ? pathname === "/" : pathname.startsWith(href)
@@ -25,6 +25,7 @@ export function BottomNav({ pending }: { pending: number }) {
             <li key={href}>
               <Link
                 href={href}
+                aria-current={active ? "page" : undefined}
                 className={cn(
                   "relative flex flex-col items-center gap-1 py-2 text-[11px] text-muted-foreground transition-colors md:flex-row md:gap-1.5 md:rounded-lg md:px-3 md:py-1.5 md:text-sm",
                   active && "text-foreground md:bg-muted"

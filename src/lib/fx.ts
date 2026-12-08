@@ -67,47 +67,68 @@ async function backfill(from: string, today: string) {
 }
 
 let lastCheck = 0
+let checkPromise: Promise<void> | null = null
+
+async function updateRates() {
+  const today = arDate()
+  const [states, [first]] = await Promise.all([
+    db
+      .select({
+        kind: fxRates.kind,
+        minDate: sql<string | null>`min(${fxRates.date})`,
+        maxPastDate: sql<string | null>`max(${fxRates.date}) filter (where ${fxRates.date} < ${today})`,
+        todayUpdated: sql<string | null>`max(${fxRates.updatedAt}) filter (where ${fxRates.date} = ${today})`,
+      })
+      .from(fxRates)
+      .groupBy(fxRates.kind),
+    db
+      .select({
+        date: sql<string | null>`to_char(min(${transactions.occurredAt}) at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM-DD')`,
+      })
+      .from(transactions),
+  ])
+
+  const stateByKind = new Map(states.map((state) => [state.kind, state]))
+  // Una semana antes del primer movimiento, para cubrir fines de semana y feriados.
+  const neededFrom = arDate(new Date(new Date(`${first.date ?? today}T12:00:00Z`).getTime() - 7 * DAY))
+  const yesterday = arDate(new Date(Date.now() - DAY))
+  const backfillDates = USD_KINDS.flatMap((kind) => {
+    const state = stateByKind.get(kind)
+    if (!state?.minDate || state.minDate > neededFrom) return [neededFrom]
+    if (!state.maxPastDate || state.maxPastDate < yesterday) return [state.maxPastDate ?? neededFrom]
+    return []
+  })
+  if (backfillDates.length > 0) {
+    await backfill(backfillDates.reduce((earliest, date) => date < earliest ? date : earliest), today)
+  }
+
+  const needsToday = USD_KINDS.some((kind) => {
+    const updated = stateByKind.get(kind)?.todayUpdated
+    return !updated || Date.now() - new Date(updated).getTime() >= TODAY_MAX_AGE
+  })
+  if (needsToday) await refreshToday(today)
+}
 
 /**
- * Se asegura de tener la cotización de hoy (máx. 30 min de antigüedad) y el
- * historial desde el primer movimiento. Si las APIs fallan, sigue con lo guardado.
+ * Usa las cotizaciones guardadas y actualiza en segundo plano. Cada tipo de
+ * dólar tiene su propio control de frescura y los fallos se pueden reintentar
+ * en la próxima solicitud.
  */
 export async function ensureRates() {
   if (Date.now() - lastCheck < 5 * 60 * 1000) return
-  lastCheck = Date.now()
+  if (checkPromise) return checkPromise
 
-  const today = arDate()
-  try {
-    const [[state], [first]] = await Promise.all([
-      db
-        .select({
-          minDate: sql<string | null>`min(${fxRates.date})`,
-          maxPastDate: sql<string | null>`max(${fxRates.date}) filter (where ${fxRates.date} < ${today})`,
-          todayUpdated: sql<string | null>`max(${fxRates.updatedAt}) filter (where ${fxRates.date} = ${today})`,
-        })
-        .from(fxRates),
-      db
-        .select({
-          date: sql<string | null>`to_char(min(${transactions.occurredAt}) at time zone 'America/Argentina/Buenos_Aires', 'YYYY-MM-DD')`,
-        })
-        .from(transactions),
-    ])
-
-    // Una semana antes del primer movimiento, para cubrir fines de semana y feriados.
-    const neededFrom = arDate(new Date(new Date(`${first.date ?? today}T12:00:00Z`).getTime() - 7 * DAY))
-    const yesterday = arDate(new Date(Date.now() - DAY))
-
-    if (!state.minDate || state.minDate > neededFrom) {
-      await backfill(neededFrom, today)
-    } else if (!state.maxPastDate || state.maxPastDate < yesterday) {
-      await backfill(state.maxPastDate ?? neededFrom, today)
-    }
-
-    const fresh = state.todayUpdated && Date.now() - new Date(state.todayUpdated).getTime() < TODAY_MAX_AGE
-    if (!fresh) await refreshToday(today)
-  } catch (err) {
-    console.warn("[fx] no se pudo actualizar la cotización:", err instanceof Error ? err.message : err)
-  }
+  checkPromise = updateRates()
+    .then(() => {
+      lastCheck = Date.now()
+    })
+    .catch((err) => {
+      console.warn("[fx] no se pudo actualizar la cotización:", err instanceof Error ? err.message : err)
+    })
+    .finally(() => {
+      checkPromise = null
+    })
+  return checkPromise
 }
 
 // --- Consultas --------------------------------------------------------------

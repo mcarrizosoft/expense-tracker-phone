@@ -1,4 +1,5 @@
 import { headers } from "next/headers"
+import { after } from "next/server"
 import { LogOutIcon } from "lucide-react"
 import { logout } from "@/app/actions"
 import { Button } from "@/components/ui/button"
@@ -10,7 +11,7 @@ import { currentMonth } from "@/lib/dates"
 import { ensureRates, getQuotes, getUsdKind } from "@/lib/fx"
 
 export default async function SettingsPage() {
-  await ensureRates()
+  after(ensureRates)
   const [categories, rules, bills, h, quotes, usdKind] = await Promise.all([
     getCategories(),
     getMerchantRules(),
@@ -27,6 +28,7 @@ export default async function SettingsPage() {
 
   return (
     <div className="grid gap-4">
+      <h1 className="sr-only">Ajustes</h1>
       <Card>
         <CardHeader>
           <CardTitle>Conexión con el iPhone</CardTitle>
@@ -105,7 +107,7 @@ export default async function SettingsPage() {
           <CardDescription>Categorizan automáticamente los pagos que llegan desde los Atajos.</CardDescription>
         </CardHeader>
         <CardContent>
-          <RuleList rules={rules} />
+          <RuleList rules={rules} categories={categories} />
         </CardContent>
       </Card>
 

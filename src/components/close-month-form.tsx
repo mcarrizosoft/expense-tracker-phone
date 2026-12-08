@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import type { MonthBalance, SavingsGoalWithBalance } from "@/lib/balance"
+import { closeMonthMath } from "@/lib/close-month"
 import { formatARS, parseAmount } from "@/lib/money"
 import { cn } from "@/lib/utils"
 
@@ -65,34 +66,56 @@ export function CloseMonthForm({
   monthLabel,
   nextMonthLabel,
   isPastMonth,
+  usdRate = null,
 }: {
   balance: MonthBalance
   goals: SavingsGoalWithBalance[]
   monthLabel: string
   nextMonthLabel: string
   isPastMonth: boolean
+  usdRate?: { value: number; label: string } | null
 }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   const [amounts, setAmounts] = useState<Record<number, string>>({})
-  const [rate, setRate] = useState("")
+  const [rates, setRates] = useState<Record<number, string>>({})
 
   const parsed = useMemo(
     () =>
-      goals.map((g) => ({ goal: g, amount: amounts[g.id] ? (parseAmount(amounts[g.id]) ?? 0) : 0 })),
-    [goals, amounts]
+      goals.map((goal) => {
+        const raw = amounts[goal.id]?.trim()
+        const amount = raw ? parseAmount(raw) : 0
+        const rawRate = rates[goal.id]?.trim()
+        const rate = rawRate ? parseAmount(rawRate) : usdRate?.value ?? null
+        return {
+          goal,
+          amount: amount ?? 0,
+          rate,
+          invalidAmount: Boolean(raw && amount === null),
+          invalidRate: Boolean(goal.isUsd && rawRate && rate === null),
+          usd:
+            goal.isUsd && (amount ?? 0) > 0 && rate
+              ? Math.round(((amount ?? 0) / rate) * 100) / 100
+              : null,
+        }
+      }),
+    [goals, amounts, rates, usdRate?.value]
   )
-  const allocated = parsed.reduce((acc, p) => acc + p.amount, 0)
-  const remaining = balance.closing - allocated
-  const usdRate = rate ? parseAmount(rate) : null
+  const hasInvalidAmount = parsed.some((p) => p.invalidAmount)
+  const hasInvalidRate = parsed.some((p) => p.invalidRate)
+  const remaining = closeMonthMath(
+    balance.closing,
+    parsed.map((p) => ({ goalId: p.goal.id, amount: p.amount }))
+  ).remaining
 
   function submit() {
+    if (hasInvalidAmount || hasInvalidRate) return void toast.error("Revisá los montos ingresados")
     const allocations = parsed
       .filter((p) => p.amount > 0)
       .map((p) => ({
         goalId: p.goal.id,
         amount: p.amount,
-        usd: p.goal.isUsd && usdRate ? Math.round((p.amount / usdRate) * 100) / 100 : undefined,
+        usd: p.goal.isUsd ? p.usd ?? undefined : undefined,
       }))
     if (allocations.some((a) => goals.find((g) => g.id === a.goalId)?.isUsd && !a.usd)) {
       return void toast.error("Poné la cotización a la que compraste los dólares")
@@ -107,7 +130,8 @@ export function CloseMonthForm({
 
   function reopen() {
     startTransition(async () => {
-      await reopenMonth(balance.month)
+      const res = await reopenMonth(balance.month)
+      if (!res.ok) return void toast.error(res.error)
       toast.success("Mes reabierto")
     })
   }
@@ -144,7 +168,7 @@ export function CloseMonthForm({
       </CardHeader>
       <CardContent className="grid gap-4">
         {balance.closing > 0 &&
-          goals.map((g) => (
+          parsed.map(({ goal: g, ...item }) => (
             <div key={g.id} className="grid gap-2">
               <Label htmlFor={`goal-${g.id}`} className="flex items-center justify-between">
                 <span>
@@ -155,7 +179,7 @@ export function CloseMonthForm({
                 </span>
               </Label>
               <div className="flex gap-2">
-                <div className="relative flex-1">
+                <div className="relative min-w-0 flex-1">
                   <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground">
                     $
                   </span>
@@ -166,23 +190,46 @@ export function CloseMonthForm({
                     value={amounts[g.id] ?? ""}
                     onChange={(e) => setAmounts((a) => ({ ...a, [g.id]: e.target.value }))}
                     className="pl-7 tabular-nums"
+                    aria-invalid={item.invalidAmount}
                   />
                 </div>
                 {g.isUsd && (
                   <Input
                     inputMode="decimal"
                     placeholder="Cotización"
-                    value={rate}
-                    onChange={(e) => setRate(e.target.value)}
+                    value={rates[g.id] ?? (usdRate ? amountFormatter.format(usdRate.value) : "")}
+                    onChange={(e) => setRates((r) => ({ ...r, [g.id]: e.target.value }))}
                     className="w-32 tabular-nums"
-                    aria-label="Cotización del dólar"
+                    aria-label={`Cotización del dólar para ${g.name}`}
+                    aria-invalid={item.invalidRate}
                   />
                 )}
               </div>
-              {g.isUsd && usdRate && (parsed.find((p) => p.goal.id === g.id)?.amount ?? 0) > 0 && (
-                <p className="text-xs text-muted-foreground">
-                  ≈ US${" "}
-                  {amountFormatter.format((parsed.find((p) => p.goal.id === g.id)!.amount ?? 0) / usdRate)}
+              <div className="flex flex-wrap gap-2">
+                {[10, 50, 100].map((percent) => (
+                  <Button
+                    key={percent}
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() =>
+                      setAmounts((a) => ({
+                        ...a,
+                        [g.id]: amountFormatter.format((balance.closing * percent) / 100),
+                      }))
+                    }
+                    aria-label={`Asignar ${percent}% del sobrante a ${g.name}`}
+                  >
+                    {percent}%
+                  </Button>
+                ))}
+              </div>
+              {g.isUsd && item.usd !== null && (
+                <p className="text-xs text-muted-foreground">≈ US$ {amountFormatter.format(item.usd)}</p>
+              )}
+              {(item.invalidAmount || item.invalidRate) && (
+                <p className="text-xs text-destructive" role="alert">
+                  {item.invalidAmount ? "Importe inválido." : "Cotización inválida."}
                 </p>
               )}
             </div>
@@ -197,8 +244,17 @@ export function CloseMonthForm({
         {remaining < 0 && (
           <p className="text-sm text-destructive">Estás apartando más de lo que te sobró.</p>
         )}
+        {(hasInvalidAmount || hasInvalidRate) && (
+          <p className="text-sm text-destructive" role="alert">
+            Hay uno o más importes o cotizaciones inválidos.
+          </p>
+        )}
 
-        <Button size="lg" onClick={submit} disabled={pending || remaining < 0}>
+        <Button
+          size="lg"
+          onClick={submit}
+          disabled={pending || remaining < 0 || hasInvalidAmount || hasInvalidRate}
+        >
           Cerrar {monthLabel}
         </Button>
       </CardContent>

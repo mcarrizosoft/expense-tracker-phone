@@ -82,6 +82,8 @@ const payloadSchema = z.object({
   description: optionalText,
   category: optionalText,
   occurredAt: optionalText,
+  /** UUID estable por evento: los reintentos devuelven el alta original. */
+  eventId: optionalText,
 })
 
 /** Mide etapas para el header Server-Timing (se ve en las DevTools y con curl -i). */
@@ -139,7 +141,10 @@ export async function POST(req: NextRequest) {
   let occurredAt = new Date()
   if (data.occurredAt) {
     const d = new Date(data.occurredAt)
-    if (!Number.isNaN(d.getTime())) occurredAt = d
+    if (Number.isNaN(d.getTime())) {
+      return reply(asText, timing, 400, { error: "Fecha inválida" }, "⚠️ Fecha inválida")
+    }
+    occurredAt = d
   }
 
   timing.mark("parse")
@@ -147,14 +152,14 @@ export async function POST(req: NextRequest) {
   // Las tres búsquedas son independientes: van en paralelo. La precedencia se mantiene:
   // nombre de categoría > regla por comercio > categoría de la cuenta fija.
   const [bill, byName, byRule] = await Promise.all([
-    isOutgoing(data.type) ? fixedBillForMerchant(data.merchant, occurredAt) : Promise.resolve(null),
+    data.type === "expense" ? fixedBillForMerchant(data.merchant, occurredAt) : Promise.resolve(null),
     categoryIdByName(data.category),
     categoryForMerchant(data.merchant),
   ])
   const categoryId = byName ?? byRule ?? bill?.categoryId ?? null
   timing.mark("lookups")
 
-  const [row] = await db
+  const inserted = await db
     .insert(transactions)
     .values({
       amount: amount.toFixed(2),
@@ -166,30 +171,55 @@ export async function POST(req: NextRequest) {
       fixedBillId: bill?.id ?? null,
       occurredAt,
       needsReview: categoryId === null && isOutgoing(data.type),
+      externalId: data.eventId ?? null,
     })
+    .onConflictDoNothing({ target: transactions.externalId })
     .returning({ id: transactions.id })
+
+  let duplicate = false
+  let stored = inserted.length
+    ? await db.query.transactions.findFirst({ where: eq(transactions.id, inserted[0].id) })
+    : undefined
+  if (!stored && data.eventId) {
+    duplicate = true
+    stored = await db.query.transactions.findFirst({ where: eq(transactions.externalId, data.eventId) })
+  }
+  if (!stored) throw new Error("No se pudo recuperar el movimiento guardado")
 
   timing.mark("insert")
 
   revalidatePath("/", "layout")
 
   const [category, balance] = await Promise.all([
-    categoryId
-      ? db.select({ name: categories.name, emoji: categories.emoji }).from(categories).where(eq(categories.id, categoryId))
+    stored.categoryId
+      ? db.select({ name: categories.name, emoji: categories.emoji }).from(categories).where(eq(categories.id, stored.categoryId))
       : Promise.resolve([]),
     getMonthBalance(currentMonth()),
   ])
   timing.mark("summary")
   const cat = category[0]
+  const storedAmount = Number(stored.amount)
   const message = [
-    `✓ ${TYPE_LABELS[data.type]} ${formatARS(amount)}${data.merchant ? ` · ${data.merchant}` : ""}`,
-    cat ? `${cat.emoji} ${cat.name}` : isOutgoing(data.type) ? "Sin categoría: elegila en la app" : null,
+    `✓ ${TYPE_LABELS[stored.type]} ${formatARS(storedAmount)}${stored.merchant ? ` · ${stored.merchant}` : ""}`,
+    cat ? `${cat.emoji} ${cat.name}` : isOutgoing(stored.type) ? "Sin categoría: elegila en la app" : null,
     `Disponible: ${formatARS(balance.closing)}`,
   ]
     .filter(Boolean)
     .join("\n")
 
-  return reply(asText, timing, 201, { id: row.id, amount, categorized: categoryId !== null, message }, message)
+  return reply(
+    asText,
+    timing,
+    duplicate ? 200 : 201,
+    {
+      id: stored.id,
+      amount: storedAmount,
+      categorized: stored.categoryId !== null,
+      duplicate,
+      message,
+    },
+    message
+  )
 }
 
 /** JSON por defecto; texto plano con `?format=text` (para mostrarlo directo como notificación). */
