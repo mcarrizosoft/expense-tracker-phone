@@ -41,16 +41,18 @@ export function BalanceCard({
   balance,
   savingsTotal,
   usd,
+  previousSpent = null,
 }: {
   balance: MonthBalance
   savingsTotal: number
   usd?: BalanceUsd | null
+  previousSpent?: number | null
 }) {
   const prev = monthName(shiftMonth(balance.month, -1))
   const noOpening = !balance.openingIsManual && balance.opening === 0
 
   return (
-    <Card>
+    <Card className="ring-foreground/15 shadow-sm">
       <CardContent className="grid gap-4">
         <div>
           <div className="text-sm text-muted-foreground">Disponible</div>
@@ -69,6 +71,25 @@ export function BalanceCard({
           )}
         </div>
 
+        <div className="grid grid-cols-2 gap-3">
+          <div className="rounded-xl bg-emerald-500/10 p-3">
+            <div className="text-xs text-muted-foreground">Ingresos</div>
+            <div className="mt-1 font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+              + {formatARS(balance.income)}
+            </div>
+          </div>
+          <div className="rounded-xl bg-muted/70 p-3">
+            <div className="text-xs text-muted-foreground">Gastos</div>
+            <div className="mt-1 font-semibold tabular-nums">− {formatARS(balance.spent)}</div>
+            {previousSpent !== null && previousSpent > 0 && (
+              <div className="mt-1">
+                <Change value={((balance.spent - previousSpent) / previousSpent) * 100} />
+                <span className="ml-1 text-xs text-muted-foreground">vs. {prev}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
         <div className="grid gap-2 rounded-lg bg-muted/50 p-3">
           {noOpening ? (
             <Link
@@ -84,8 +105,6 @@ export function BalanceCard({
               value={balance.opening}
             />
           )}
-          <Row label="Ingresos" value={balance.income} sign="+" className="text-emerald-600 dark:text-emerald-400" />
-          <Row label="Gastos" value={balance.spent} sign="−" />
           {balance.saved !== 0 && (
             <Row
               label={balance.saved > 0 ? "Apartado en ahorros" : "Sacado de ahorros"}

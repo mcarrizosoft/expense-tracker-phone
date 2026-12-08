@@ -40,6 +40,28 @@ export function monthLabel(month: string): string {
 
 const SHORT_MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 
+export function formatTime(date: Date): string {
+  const ar = new Date(date.getTime() - 3 * 60 * 60 * 1000)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${pad(ar.getUTCHours())}:${pad(ar.getUTCMinutes())}`
+}
+
+/** "Hoy", "Ayer" o "viernes, 6 de diciembre de 2026" en hora argentina. */
+export function dayLabel(date: Date): string {
+  const day = arDate(date)
+  const today = arDate()
+  if (day === today) return "Hoy"
+  if (day === arDate(new Date(Date.now() - 24 * 60 * 60 * 1000))) return "Ayer"
+  const label = new Date(`${day}T12:00:00${AR_OFFSET}`).toLocaleDateString("es-AR", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: AR_TZ,
+  })
+  return label.charAt(0).toUpperCase() + label.slice(1)
+}
+
 /** "06 oct, 21:22" en hora argentina. Formateo manual para que servidor y navegador
  *  generen exactamente el mismo texto (Intl difiere en espacios/“p. m.” entre motores). */
 export function formatDateTime(date: Date): string {

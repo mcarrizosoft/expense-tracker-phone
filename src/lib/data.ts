@@ -8,6 +8,7 @@ import {
   merchantRules,
   transactions,
   type TxSource,
+  type TxType,
 } from "@/db/schema"
 import { monthRange } from "@/lib/dates"
 import type { UsdKind } from "@/lib/labels"
@@ -111,7 +112,9 @@ export async function getMonthSummary(month: string) {
 export type TransactionFilters = {
   month: string
   source?: TxSource
+  type?: TxType
   categoryId?: number | "none"
+  query?: string
   pendingOnly?: boolean
   limit?: number
   offset?: number
@@ -126,6 +129,14 @@ function transactionConditions(f: TransactionFilters) {
     where.push(gte(transactions.occurredAt, start), lt(transactions.occurredAt, end))
   }
   if (f.source) where.push(eq(transactions.source, f.source))
+  if (f.type) where.push(eq(transactions.type, f.type))
+  if (f.query) {
+    const pattern = `%${f.query.replace(/[\\%_]/g, "\\$&")}%`
+    where.push(sql`(
+      ${transactions.merchant} ilike ${pattern} escape '\\'
+      or ${transactions.description} ilike ${pattern} escape '\\'
+    )`)
+  }
   if (f.categoryId === "none") where.push(sql`${transactions.categoryId} is null`)
   else if (f.categoryId) where.push(eq(transactions.categoryId, f.categoryId))
   return where

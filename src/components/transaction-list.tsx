@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { Fragment, useState, useTransition } from "react"
 import { TagIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 import { deleteTransaction, quickCategorize } from "@/app/actions"
@@ -24,7 +24,7 @@ import {
 import { Separator } from "@/components/ui/separator"
 import { TransactionForm } from "@/components/transaction-form"
 import type { FixedBillOption, TransactionWithCategory } from "@/lib/data"
-import { formatDateTime } from "@/lib/dates"
+import { dayLabel, formatDateTime, formatTime } from "@/lib/dates"
 import { SOURCE_LABELS, TYPE_LABELS, isIncoming, isOutgoing } from "@/lib/labels"
 import { formatARS, formatUSD } from "@/lib/money"
 import { cn } from "@/lib/utils"
@@ -34,11 +34,13 @@ export function TransactionList({
   categories,
   fixedBills = [],
   emptyText = "No hay movimientos.",
+  groupByDate = false,
 }: {
   items: (TransactionWithCategory & { usd?: number | null })[]
   categories: Category[]
   fixedBills?: FixedBillOption[]
   emptyText?: string
+  groupByDate?: boolean
 }) {
   const [editing, setEditing] = useState<TransactionWithCategory | null>(null)
   const [pending, startTransition] = useTransition()
@@ -51,6 +53,7 @@ export function TransactionList({
     startTransition(async () => {
       const res = await quickCategorize(id, Number(categoryId))
       if (res.ok) toast.success("Categoría asignada")
+      else toast.error(res.error)
     })
   }
 
@@ -61,6 +64,8 @@ export function TransactionList({
       if (res.ok) {
         toast.success("Movimiento borrado")
         setEditing(null)
+      } else {
+        toast.error(res.error)
       }
     })
   }
@@ -68,18 +73,27 @@ export function TransactionList({
   return (
     <>
       <ul className="divide-y">
-        {items.map((tx) => {
+        {items.map((tx, index) => {
           const out = isOutgoing(tx.type)
           const sign = out ? "−" : isIncoming(tx.type) ? "+" : "⇄ "
-          const meta = [formatDateTime(tx.occurredAt), SOURCE_LABELS[tx.source], tx.category?.name]
+          const meta = [groupByDate ? formatTime(tx.occurredAt) : formatDateTime(tx.occurredAt), SOURCE_LABELS[tx.source], tx.category?.name]
             .filter(Boolean)
             .join(" · ")
+          const showDay = groupByDate && (index === 0 || dayLabel(tx.occurredAt) !== dayLabel(items[index - 1].occurredAt))
           return (
-            <li key={tx.id} className="grid gap-3 py-4 first:pt-1 last:pb-1">
+            <Fragment key={tx.id}>
+              {showDay && (
+                <li className="pt-5 pb-2 first:pt-1">
+                  <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                    {dayLabel(tx.occurredAt)}
+                  </h2>
+                </li>
+              )}
+            <li className="grid gap-3 py-4 first:pt-1 last:pb-1">
               <button
                 type="button"
                 onClick={() => setEditing(tx)}
-                className="flex w-full items-center gap-3 rounded-lg text-left"
+                className="flex w-full items-center gap-3 rounded-lg p-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               >
                 <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-muted text-lg">
                   {tx.category?.emoji ?? <TagIcon className="size-4 text-muted-foreground" />}
@@ -131,6 +145,7 @@ export function TransactionList({
                 </div>
               )}
             </li>
+            </Fragment>
           )
         })}
       </ul>

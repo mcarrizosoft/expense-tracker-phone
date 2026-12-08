@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { after } from "next/server"
-import { BellIcon, SparklesIcon } from "lucide-react"
+import { BellIcon, ListChecksIcon, PiggyBankIcon, PlusIcon, SparklesIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { BalanceCard } from "@/components/balance-card"
@@ -29,8 +29,9 @@ export default async function DashboardPage({
   after(ensureRates)
   const usdKind = await getUsdKind()
 
-  const [summary, recent, categories, bills, balances, goals, quotes, rateOn, usdFlows] = await Promise.all([
+  const [summary, prevSummary, recent, categories, bills, balances, goals, quotes, rateOn, usdFlows] = await Promise.all([
     getMonthSummary(month),
+    getMonthSummary(prevMonth),
     getTransactions({ month, limit: 8 }),
     getCategories(),
     getFixedBillsStatus(month),
@@ -82,16 +83,12 @@ export default async function DashboardPage({
         </Link>
       )}
 
-      <BalanceCard balance={balance} savingsTotal={savingsTotal} usd={usd} />
-
-      <DollarCard quotes={quotes} refKind={usdKind} />
-
       {summary.pending > 0 && (
         <Link
           href="/transactions?pending=1"
           className="flex items-center gap-3 rounded-xl border border-orange-500/40 bg-orange-500/10 p-3 text-sm"
         >
-          <BellIcon className="size-4 text-orange-500" />
+          <BellIcon className="size-4 shrink-0 text-orange-500" />
           <span className="flex-1">
             Tenés <b>{summary.pending}</b> {summary.pending === 1 ? "movimiento" : "movimientos"} sin
             categoría
@@ -99,6 +96,27 @@ export default async function DashboardPage({
           <span className="font-medium">Revisar →</span>
         </Link>
       )}
+
+      <BalanceCard
+        balance={balance}
+        savingsTotal={savingsTotal}
+        usd={usd}
+        previousSpent={prevSummary.out}
+      />
+
+      <div className="grid grid-cols-3 gap-2" aria-label="Acciones rápidas">
+        <Button asChild variant="outline" className="h-14 flex-col gap-1 text-xs">
+          <Link href="/new"><PlusIcon /> Agregar</Link>
+        </Button>
+        <Button asChild variant="outline" className="h-14 flex-col gap-1 text-xs">
+          <Link href="/transactions?pending=1">
+            <ListChecksIcon /> Revisar{summary.pending > 0 ? ` (${summary.pending})` : ""}
+          </Link>
+        </Button>
+        <Button asChild variant="outline" className="h-14 flex-col gap-1 text-xs">
+          <Link href="/savings"><PiggyBankIcon /> Apartar</Link>
+        </Button>
+      </div>
 
       <FixedBillsCard bills={bills} month={month} />
 
@@ -164,6 +182,8 @@ export default async function DashboardPage({
           />
         </CardContent>
       </Card>
+
+      <DollarCard quotes={quotes} refKind={usdKind} />
     </div>
   )
 }
