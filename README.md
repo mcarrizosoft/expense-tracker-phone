@@ -63,9 +63,32 @@ Respuestas: `201` creado · `200` evento ya registrado (`duplicate: true`) · `4
 
 Para evitar duplicados, generá un `eventId` una sola vez al comenzar el evento y reutilizalo en todos los reintentos del mismo envío. Un evento nuevo debe usar un ID distinto.
 
+## Indicador de OpenCode Go
+
+Creá una [clave personal en OpenCode Console](https://opencode.ai/console) y agregala a `.env.local` (este archivo está ignorado por Git):
+
+```bash
+OPENCODE_API_KEY="tu-clave"
+```
+
+Consultar uso compartido de 5 horas, semana y mes:
+
+```bash
+npm run go:usage
+```
+
+Dejar el indicador actualizándose en una terminal al costado (cada 60 segundos):
+
+```bash
+npm run go:usage -- --watch
+```
+
+También admite `--json` y `--interval=30` (entre 30 y 3600 segundos). La clave nunca se imprime ni se guarda en el código.
+
 ## Scripts
 
-- `npm test` — pruebas unitarias de importes, fechas y reparto del cierre
+- `npm test` — pruebas unitarias de importes, fechas, CSV, indicador Go y reparto del cierre
+- `npm run go:usage` — uso y renovaciones de OpenCode Go
 - `npm run db:generate` — generar migración tras cambiar `src/db/schema.ts`
 - `npm run db:migrate` — aplicar migraciones
 - `npm run db:seed` — cargar categorías por defecto
