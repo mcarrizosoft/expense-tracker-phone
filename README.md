@@ -85,6 +85,10 @@ npm run go:usage -- --watch
 
 También admite `--json` y `--interval=30` (entre 30 y 3600 segundos). La clave nunca se imprime ni se guarda en el código.
 
+### Panel lateral del TUI
+
+El plugin `.opencode/plugins/go-usage/tui.tsx` muestra los mismos datos debajo de **Context**, en el panel derecho de OpenCode. Se descubre automáticamente y se actualiza cada 60 segundos usando la clave de `.env.local`. Si no aparece al instalarlo, ejecutá `/reload` en OpenCode.
+
 ## Scripts
 
 - `npm test` — pruebas unitarias de importes, fechas, CSV, indicador Go y reparto del cierre
