@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
-import { budgetStatus, paceStatus } from "../src/lib/budget"
+import { budgetStatus, paceStatus, previousPaceCutoff } from "../src/lib/budget"
 
 describe("budgetStatus", () => {
   it("calcula restante y porcentaje", () => {
@@ -18,6 +18,18 @@ describe("budgetStatus", () => {
 
   it("evita división por cero", () => {
     assert.equal(budgetStatus(100, 0).percent, 0)
+  })
+})
+
+describe("previousPaceCutoff", () => {
+  it("no incluye días del mes actual cuando el mes anterior tiene menos días", () => {
+    const cutoff = previousPaceCutoff(
+      new Date("2026-12-01T00:00:00-03:00"),
+      new Date("2026-11-01T00:00:00-03:00"),
+      new Date("2026-12-01T00:00:00-03:00"),
+      new Date("2026-12-31T23:59:00-03:00")
+    )
+    assert.equal(cutoff.toISOString(), "2026-12-01T03:00:00.000Z")
   })
 })
 

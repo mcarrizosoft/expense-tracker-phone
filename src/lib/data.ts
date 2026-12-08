@@ -12,6 +12,7 @@ import {
   type TxSource,
   type TxType,
 } from "@/db/schema"
+import { previousPaceCutoff } from "@/lib/budget"
 import { monthRange, shiftMonth } from "@/lib/dates"
 import type { UsdKind } from "@/lib/labels"
 
@@ -227,7 +228,7 @@ export async function getSpendingPace(month: string) {
   const current = monthRange(month)
   const previousMonth = shiftMonth(month, -1)
   const previous = monthRange(previousMonth)
-  const previousCut = new Date(previous.start.getTime() + (now.getTime() - current.start.getTime()))
+  const previousCut = previousPaceCutoff(current.start, previous.start, previous.end, now)
 
   const [currentRow, previousRow] = await Promise.all([
     db

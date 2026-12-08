@@ -138,6 +138,7 @@ export default async function DashboardPage({
       </div>
 
       <BudgetPanel
+        key={`budget-${month}`}
         month={month}
         monthLabel={monthName(month)}
         categories={categories}

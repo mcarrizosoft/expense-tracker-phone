@@ -11,6 +11,16 @@ export function budgetStatus(spent: number, budget: number) {
   }
 }
 
+export function previousPaceCutoff(
+  currentStart: Date,
+  previousStart: Date,
+  previousEnd: Date,
+  now: Date
+) {
+  const cutoff = new Date(previousStart.getTime() + (now.getTime() - currentStart.getTime()))
+  return new Date(Math.min(cutoff.getTime(), previousEnd.getTime()))
+}
+
 export function paceStatus(spent: number, previousSpent: number, day: number, daysInMonth: number) {
   if (day < 1 || daysInMonth < 1) throw new Error("Fechas inválidas para calcular el ritmo")
   const projected = (spent / day) * daysInMonth

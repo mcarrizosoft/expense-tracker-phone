@@ -38,7 +38,12 @@ export default async function NewTransactionPage({
         <CardTitle as="h1">{title}</CardTitle>
       </CardHeader>
       <CardContent>
-        <TransactionForm categories={categories} defaults={defaults} fixedBills={fixedBills} />
+        <TransactionForm
+          key={JSON.stringify(defaults ?? {})}
+          categories={categories}
+          defaults={defaults}
+          fixedBills={fixedBills}
+        />
       </CardContent>
     </Card>
   )

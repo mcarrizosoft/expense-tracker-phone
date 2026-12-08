@@ -216,6 +216,7 @@ export function RuleList({
 
   function saveEdit(formData: FormData) {
     if (!editing) return
+    formData.set("categoryId", editCategoryId)
     startTransition(async () => {
       const res = await updateMerchantRule(editing.id, formData)
       if (!res.ok) return void toast.error(res.error)
